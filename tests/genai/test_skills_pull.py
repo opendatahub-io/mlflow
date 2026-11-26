@@ -11,6 +11,7 @@ from mlflow.entities.skill import SkillStatus
 from mlflow.entities.skill_source import GitSource, SkillSourceType
 from mlflow.exceptions import MlflowException
 from mlflow.genai.skill_content.digest import compute_tree_digest
+from mlflow.genai.skill_content.marker import SkillMarker, check_skill_content
 from mlflow.server import ARTIFACTS_DESTINATION_ENV_VAR, SERVE_ARTIFACTS_ENV_VAR
 from mlflow.tracking import MlflowClient
 
@@ -63,6 +64,16 @@ def _write_skill(root: Path, body: str) -> Path:
     return root
 
 
+def _marker(name: str, version: int, content: Path, organization: str = "") -> SkillMarker:
+    return SkillMarker(
+        workspace="default",
+        organization=organization,
+        name=name,
+        version=version,
+        digest=compute_tree_digest(content),
+    )
+
+
 def _unique(name: str) -> str:
     # The module-scoped server keeps every registration, so each test uses its own skill name.
     return f"{name}-{uuid.uuid4().hex[:8]}"
@@ -78,20 +89,22 @@ def test_pull_uploaded_skill_by_version_alias_and_latest(client, tmp_path, reque
     client.set_skill_alias(name=name, alias="production", version=1, organization="acme")
 
     cases = [
-        (f"skills:/@acme/{name}/1", first),
-        (f"skills:/@acme/{name}@production", first),
-        (f"skills:/@acme/{name}", second),
+        (f"skills:/@acme/{name}/1", first, 1),
+        (f"skills:/@acme/{name}@production", first, 1),
+        (f"skills:/@acme/{name}", second, 2),
     ]
-    for index, (uri, expected) in enumerate(cases):
+    for index, (uri, expected, version) in enumerate(cases):
         destination = tmp_path / f"out-{index}"
         assert mlflow.genai.pull(uri, destination=destination) == str(destination)
-        assert compute_tree_digest(destination) == compute_tree_digest(expected)
+        # An alias or "latest" is recorded as the concrete version it resolved to.
+        marker = _marker(name, version, expected, organization="acme")
+        assert check_skill_content(destination) == marker
 
     # Latest is resolved on every call, so a newer active version changes what it pulls.
     client.update_skill_version(name=name, version=v2.version, organization="acme", status="draft")
     destination = tmp_path / "latest-after-draft"
     mlflow.genai.pull(f"skills:/@acme/{name}", destination=destination)
-    assert compute_tree_digest(destination) == compute_tree_digest(first)
+    assert check_skill_content(destination) == _marker(name, 1, first, organization="acme")
 
 
 def test_pull_registered_git_skill_and_detect_changed_source(client, tmp_path, git_server):
@@ -109,7 +122,8 @@ def test_pull_registered_git_skill_and_detect_changed_source(client, tmp_path, g
     destination = tmp_path / "pulled"
     mlflow.genai.pull(f"skills:/{name}/{version.version}", destination=destination)
     assert not (destination / "README.md").exists()
-    assert compute_tree_digest(destination) == version.digest
+    skill = repo / "skills" / name
+    assert check_skill_content(destination) == _marker(name, version.version, skill)
 
     # The branch moves after registration: the recorded digest no longer matches.
     (repo / "skills" / name / "SKILL.md").write_text(SKILL_MD + "tampered\n")
@@ -128,7 +142,7 @@ def test_deprecated_version_still_pulls(client, tmp_path, request):
     assert client.get_skill_version(name=name, version=1).status == SkillStatus.DEPRECATED
     destination = tmp_path / "out"
     mlflow.genai.pull(f"skills:/{name}/1", destination=destination)
-    assert compute_tree_digest(destination) == version.digest
+    assert check_skill_content(destination) == _marker(name, 1, skill)
 
 
 def test_pull_unknown_skill_writes_nothing(client, tmp_path):
@@ -149,12 +163,12 @@ def test_cli_pull(client, tmp_path, request, monkeypatch):
     result = runner.invoke(cli, ["skills", "pull", f"skills:/{name}/1", "-d", str(destination)])
     assert result.exit_code == 0, result.output
     assert f"Pulled skills:/{name}/1 to {destination}" in result.output
-    assert compute_tree_digest(destination) == compute_tree_digest(skill)
+    assert check_skill_content(destination) == _marker(name, 1, skill)
 
     monkeypatch.chdir(tmp_path)
     result = runner.invoke(cli, ["skills", "pull", "--skill-uri", f"skills:/{name}"])
     assert result.exit_code == 0, result.output
-    assert compute_tree_digest(tmp_path / name) == compute_tree_digest(skill)
+    assert check_skill_content(tmp_path / name) == _marker(name, 1, skill)
 
     # The default destination now exists and is not empty, so a second pull is refused.
     result = runner.invoke(cli, ["skills", "pull", f"skills:/{name}"])

@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import os
 import struct
+from collections.abc import Mapping
 
 from mlflow.genai.skill_content.errors import content_unreadable, invalid_content
 from mlflow.genai.skill_content.paths import collect_tree
@@ -14,7 +15,9 @@ def _u64be(value: int) -> bytes:
     return struct.pack(">Q", value)
 
 
-def compute_tree_digest(root: str | os.PathLike[str]) -> str:
+def compute_tree_digest(
+    root: str | os.PathLike[str], *, content_overrides: Mapping[str, bytes] | None = None
+) -> str:
     """
     Compute the canonical SHA-256 content digest of a skill tree.
 
@@ -24,14 +27,24 @@ def compute_tree_digest(root: str | os.PathLike[str]) -> str:
     content bytes. Only paths and contents contribute, so the same tree hashes identically
     regardless of where it was fetched from or which operating system hashed it.
 
+    Args:
+        root: The skill tree to hash.
+        content_overrides: Bytes to hash instead of reading the file from disk, keyed by
+            relative path, for example ``{"SKILL.md": b"..."}``.
+
     Returns:
         Lowercase 64-character hexadecimal digest.
     """
+    overrides = content_overrides or {}
     hasher = hashlib.sha256()
     for entry in collect_tree(root):
         path_bytes = entry.path.encode("utf-8")
         hasher.update(_u64be(len(path_bytes)))
         hasher.update(path_bytes)
+        if (content := overrides.get(entry.path)) is not None:
+            hasher.update(_u64be(len(content)))
+            hasher.update(content)
+            continue
         hasher.update(_u64be(entry.size))
         read = 0
         try:

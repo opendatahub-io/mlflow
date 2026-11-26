@@ -4,8 +4,9 @@ Client-side pull of a registered skill version to the local filesystem.
 The registry is consulted only for version metadata; content is fetched directly from the
 version's persisted source with the caller's own credentials, through the same fetchers that
 registration and import use. Output is staged away from the requested destination, checked
-for entry types and the recorded digest there, and published only once every check passes, so
-a failed pull leaves the destination exactly as it was found.
+for entry types and the recorded digest there, marked with the version it came from, and
+published only once every check passes, so a failed pull leaves the destination exactly as it
+was found.
 """
 
 from __future__ import annotations
@@ -33,7 +34,9 @@ from mlflow.exceptions import MlflowException
 from mlflow.genai.skill_content.digest import compute_tree_digest
 from mlflow.genai.skill_content.errors import display_path, invalid_content
 from mlflow.genai.skill_content.fetchers import fetch_source
+from mlflow.genai.skill_content.marker import SkillMarker, format_marker_suffix
 from mlflow.genai.skill_content.paths import _is_link_like
+from mlflow.genai.skill_content.skill_md import SKILL_MANIFEST_FILE
 from mlflow.genai.skill_content.sources import is_local_path, resolve_source_type
 from mlflow.protos.databricks_pb2 import INVALID_STATE, RESOURCE_DOES_NOT_EXIST
 from mlflow.tracking.client import MlflowClient
@@ -86,8 +89,10 @@ def pull_skill_version(version: SkillVersion, destination: str | os.PathLike[str
     The content comes from the version's persisted source and, when set, only its persisted
     subpath; plugin membership is never consulted. ``destination`` must not exist or must be
     an empty directory; any other state is rejected before anything is fetched. A version with
-    a recorded digest must match it; one without a digest is published unverified. On any
-    failure the destination is left as it was found: still absent, or still empty.
+    a recorded digest must match it; one without a digest is published unverified. The root
+    ``SKILL.md`` then gets a content marker naming the version and the digest of the content as
+    fetched. On any failure the destination is left
+    as it was found: still absent, or still empty.
     """
     uri = _version_uri(version)
     if version.status == SkillStatus.DELETED:
@@ -104,7 +109,9 @@ def pull_skill_version(version: SkillVersion, destination: str | os.PathLike[str
             # links, hard links, and special files in the selected tree for every source type.
             with fetch_source(source, subpath=subpath, destination=staging / "content") as fetched:
                 root = fetched.root
-            _verify_digest(root, version, uri)
+            digest = compute_tree_digest(root)
+            _verify_digest(digest, version, uri)
+            _append_marker(root, version, digest)
             _publish(root, target)
         finally:
             shutil.rmtree(staging, ignore_errors=True)
@@ -249,10 +256,9 @@ def _make_staging_dir(parent: Path) -> Path:
         return Path(tempfile.mkdtemp(prefix=_STAGING_PREFIX))
 
 
-def _verify_digest(root: Path, version: SkillVersion, uri: str) -> None:
+def _verify_digest(actual: str, version: SkillVersion, uri: str) -> None:
     if version.digest is None:
         return
-    actual = compute_tree_digest(root)
     if actual != version.digest:
         raise MlflowException(
             f"Content fetched for skill version '{uri}' does not match its recorded digest: "
@@ -260,6 +266,24 @@ def _verify_digest(root: Path, version: SkillVersion, uri: str) -> None:
             "version was registered; nothing was written to the destination.",
             error_code=INVALID_STATE,
         )
+
+
+def _append_marker(root: Path, version: SkillVersion, digest: str) -> None:
+    """
+    Append the marker content to the pulled root ``SKILL.md``
+    """
+    manifest = root / SKILL_MANIFEST_FILE
+    if manifest.is_symlink() or not manifest.is_file():
+        return
+    marker = SkillMarker(
+        workspace=version.workspace,
+        organization=version.organization or "",
+        name=version.name,
+        version=version.version,
+        digest=digest,
+    )
+    with manifest.open("ab") as f:
+        f.write(format_marker_suffix(marker))
 
 
 def _publish(root: Path, target: _Destination) -> None:
