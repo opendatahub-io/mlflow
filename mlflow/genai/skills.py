@@ -353,7 +353,8 @@ def pull(uri: str, *, destination: str | os.PathLike[str] | None = None) -> str:
 
     The content is fetched from the skill's source (Git, OCI, ZIP, or MLflow artifacts) using
     your own credentials, and checked against the version's recorded digest. Nothing is
-    written to ``destination`` unless the pull succeeds.
+    written to ``destination`` unless the pull succeeds. The pulled ``SKILL.md`` ends with a
+    marker line that records the version and the digest of the pulled content.
 
     Args:
         uri: The skill to pull: ``skills:/name/3`` for a version, ``skills:/name@alias`` for an
