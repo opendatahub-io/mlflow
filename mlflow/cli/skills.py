@@ -83,7 +83,8 @@ def pull_command(uri: str | None, skill_uri: str | None, destination: Path | Non
     URI is skills:/<name>/<version>, skills:/<name>@<alias>, or skills:/<name> for the latest
     version, with an organization written as skills:/@<organization>/<name>. Content is fetched
     from the version's source with your own credentials and verified against its recorded
-    digest before anything is written to the destination.
+    digest before anything is written to the destination. The pulled SKILL.md ends with a
+    marker line that records the version and the digest of the pulled content.
     """
     if uri is not None and skill_uri is not None and uri != skill_uri:
         raise click.UsageError("Pass the skill URI either as an argument or with --skill-uri.")

@@ -108,3 +108,13 @@ A version registered without a digest can still be pulled, but content verificat
 Content is staged and checked before it is written to the destination. A source, authorization, or digest failure leaves an absent destination absent and an existing empty destination empty. The selected tree must contain only regular files and directories.
 
 Draft and deprecated versions can be pulled by number or alias. Deleted versions cannot be pulled. A bare skill URI follows the [latest resolution rules](/genai/skill-registry/manage-versions-and-aliases#latest-version-resolution), which prefer active versions even when a newer draft exists.
+
+## Content Marker
+
+Pull appends this marker line to the pulled `SKILL.md`, after a blank line:
+
+```text
+<!-- mlflow-skill: {"schema_version":1,"workspace":"default","organization":"","name":"code-review","version":3,"digest":"<64 hex characters>"} -->
+```
+
+The marker records the concrete version that was pulled and the digest of the content as it was fetched. It lets agent harnesses and frameworks that use the skill, such as Claude Code or LangGraph, identify the exact version, so that agent traces can be linked to it. The marker is an HTML comment, so it does not show when `SKILL.md` is rendered.

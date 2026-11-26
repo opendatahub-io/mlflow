@@ -1,4 +1,5 @@
 import base64
+import dataclasses
 import hashlib
 import http.server
 import json
@@ -29,6 +30,7 @@ from mlflow.genai.skill_content import pull as pull_module
 from mlflow.genai.skill_content.archive import package_skill_tree
 from mlflow.genai.skill_content.digest import compute_tree_digest
 from mlflow.genai.skill_content.errors import source_unavailable
+from mlflow.genai.skill_content.marker import SkillMarker, check_skill_content
 from mlflow.genai.skill_content.pull import pull_skill_version, resolve_skill_version
 from mlflow.protos.databricks_pb2 import PERMISSION_DENIED, UNAUTHENTICATED, ErrorCode
 
@@ -229,6 +231,16 @@ def _listing(root):
     return sorted(p.relative_to(root).as_posix() for p in root.rglob("*"))
 
 
+def _marker(version, digest=None):
+    return SkillMarker(
+        workspace=version.workspace,
+        organization=version.organization,
+        name=version.name,
+        version=version.version,
+        digest=digest or version.digest,
+    )
+
+
 def _assert_no_staging_left(parent):
     assert not [p for p in parent.iterdir() if p.name.startswith(".mlflow-skill-pull-")]
 
@@ -244,11 +256,13 @@ def test_pull_every_source_type_honors_persisted_subpath(
 
     assert pull_skill_version(version, destination) == destination
 
-    assert _listing(destination) == _listing(expected)
-    assert compute_tree_digest(destination) == version.digest
     if subpath:
         assert not (destination / "README.md").exists()
-        assert (destination / "SKILL.md").exists()
+        assert check_skill_content(destination) == _marker(version)
+    else:
+        # The whole source tree has no SKILL.md at its root, so pull leaves it unmarked.
+        assert _listing(destination) == _listing(expected)
+        assert compute_tree_digest(destination) == version.digest
     _assert_no_staging_left(destination.parent)
 
 
@@ -262,13 +276,12 @@ def test_pull_into_existing_empty_directory_keeps_the_directory(
     destination.chmod(0o750)
     inode = destination.stat().st_ino
 
-    pull_skill_version(
-        _version(make_source(kind, SUBPATH), digest=compute_tree_digest(expected)), destination
-    )
+    version = _version(make_source(kind, SUBPATH), digest=compute_tree_digest(expected))
+    pull_skill_version(version, destination)
 
     assert destination.stat().st_ino == inode
     assert destination.stat().st_mode & 0o777 == 0o750
-    assert compute_tree_digest(destination) == compute_tree_digest(expected)
+    assert check_skill_content(destination) == _marker(version)
 
 
 @pytest.mark.parametrize("kind", SOURCE_KINDS)
@@ -295,13 +308,70 @@ def test_digest_mismatch_leaves_destination_as_found(
 
 
 @pytest.mark.parametrize("kind", SOURCE_KINDS)
-def test_missing_digest_skips_verification(kind, make_source, tmp_path):
-    with mock.patch(
-        "mlflow.genai.skill_content.pull.compute_tree_digest", wraps=compute_tree_digest
-    ) as digest:
-        pull_skill_version(_version(make_source(kind, SUBPATH)), tmp_path / "out")
-    digest.assert_not_called()
-    assert (tmp_path / "out" / "SKILL.md").exists()
+def test_version_without_a_digest_is_marked_with_the_digest_of_what_was_pulled(
+    kind, make_source, skill_tree, tmp_path
+):
+    expected = skill_tree / SUBPATH
+    version = _version(make_source(kind, SUBPATH))
+
+    pull_skill_version(version, tmp_path / "out")
+
+    marker = _marker(version, digest=compute_tree_digest(expected))
+    assert check_skill_content(tmp_path / "out") == marker
+
+
+def test_pull_appends_the_marker_to_skill_md(make_source, skill_tree, tmp_path):
+    expected = skill_tree / SUBPATH
+    version = _version(make_source("git", SUBPATH), digest=compute_tree_digest(expected), version=7)
+
+    pull_skill_version(version, tmp_path / "out")
+
+    # The suffix exactly as the RFC defines it: two newlines, the marker line, one newline.
+    assert (tmp_path / "out" / "SKILL.md").read_bytes() == (expected / "SKILL.md").read_bytes() + (
+        b'\n\n<!-- mlflow-skill: {"schema_version":1,"workspace":"default","organization":"",'
+        b'"name":"demo","version":7,"digest":"' + version.digest.encode() + b'"} -->\n'
+    )
+    # Without the marker, the pulled folder has the registered digest.
+    assert check_skill_content(tmp_path / "out") == _marker(version)
+
+
+def test_marker_records_organization_and_workspace(make_source, skill_tree, tmp_path):
+    version = dataclasses.replace(
+        _version(make_source("git", SUBPATH), organization="acme", version=3), workspace="team-a"
+    )
+
+    pull_skill_version(version, tmp_path / "out")
+
+    expected = skill_tree / SUBPATH
+    marker = SkillMarker(
+        workspace="team-a",
+        organization="acme",
+        name="demo",
+        version=3,
+        digest=compute_tree_digest(expected),
+    )
+    assert check_skill_content(tmp_path / "out") == marker
+
+
+def test_source_without_a_root_skill_md_is_pulled_unmarked(make_source, skill_tree, tmp_path):
+    # The whole source tree, whose only SKILL.md is nested under skills/demo.
+    version = _version(make_source("git"), digest=compute_tree_digest(skill_tree))
+
+    pull_skill_version(version, tmp_path / "out")
+
+    assert compute_tree_digest(tmp_path / "out") == version.digest
+    assert check_skill_content(tmp_path / "out") is None
+
+
+def test_editing_a_pulled_skill_breaks_its_link(make_source, skill_tree, tmp_path):
+    digest = compute_tree_digest(skill_tree / SUBPATH)
+    version = _version(make_source("git", SUBPATH), digest=digest)
+    pull_skill_version(version, tmp_path / "out")
+    assert check_skill_content(tmp_path / "out") == _marker(version)
+
+    (tmp_path / "out" / "scripts" / "run.py").write_text("print('edited')\n")
+
+    assert check_skill_content(tmp_path / "out") is None
 
 
 def test_deprecated_version_is_pullable(make_source, skill_tree, tmp_path):
@@ -312,7 +382,7 @@ def test_deprecated_version_is_pullable(make_source, skill_tree, tmp_path):
         status=SkillStatus.DEPRECATED,
     )
     pull_skill_version(version, tmp_path / "out")
-    assert compute_tree_digest(tmp_path / "out") == version.digest
+    assert check_skill_content(tmp_path / "out") == _marker(version)
 
 
 def test_deleted_version_is_not_pulled(tmp_path):
@@ -604,9 +674,11 @@ def test_cross_device_publication_copies_and_cleans_up(make_source, skill_tree, 
     with mock.patch.object(
         Path, "rename", side_effect=OSError(18, "Invalid cross-device link")
     ) as rename:
-        pull_skill_version(_version(make_source("git", SUBPATH)), destination)
+        version = _version(make_source("git", SUBPATH))
+        pull_skill_version(version, destination)
     rename.assert_called_once()
-    assert compute_tree_digest(destination) == compute_tree_digest(skill_tree / SUBPATH)
+    digest = compute_tree_digest(skill_tree / SUBPATH)
+    assert check_skill_content(destination) == _marker(version, digest=digest)
     _assert_no_staging_left(tmp_path)
 
 
@@ -616,9 +688,11 @@ def test_oci_pull_copies_layers_across_filesystems(make_source, skill_tree, tmp_
         "mlflow.genai.skill_content.fetchers.oci.os.replace",
         side_effect=OSError(18, "Invalid cross-device link"),
     ) as replace:
-        pull_skill_version(_version(make_source("oci", SUBPATH)), destination)
+        version = _version(make_source("oci", SUBPATH))
+        pull_skill_version(version, destination)
     assert replace.call_count > 1
-    assert compute_tree_digest(destination) == compute_tree_digest(skill_tree / SUBPATH)
+    digest = compute_tree_digest(skill_tree / SUBPATH)
+    assert check_skill_content(destination) == _marker(version, digest=digest)
     _assert_no_staging_left(tmp_path)
 
 
@@ -703,7 +777,7 @@ def test_genai_pull_defaults_to_skill_name_in_cwd(make_source, skill_tree, tmp_p
         path = mlflow.genai.pull("skills:/demo")
     client.get_latest_skill_version.assert_called_once_with(name="demo", organization="")
     assert path == str(tmp_path / "demo")
-    assert compute_tree_digest(path) == version.digest
+    assert check_skill_content(path) == _marker(version)
 
 
 def test_destination_with_parent_segments_is_normalized(make_source, tmp_path):
