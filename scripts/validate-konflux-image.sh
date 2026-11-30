@@ -21,15 +21,16 @@ require_command gh
 require_command jq
 require_command docker
 require_command python3
+require_command timeout
 
 image="${KONFLUX_IMAGE_REPOSITORY}:${KONFLUX_IMAGE_TAG_PREFIX}${HEAD_SHA}"
 
 wait_for_konflux() {
     local status=pending conclusion="" response result i
-    for i in $(seq 1 40); do
+    for i in $(seq 1 120); do
         if ! response=$(timeout 15 gh api --paginate --slurp \
             "repos/${REPO}/commits/${HEAD_SHA}/check-runs?per_page=100" 2>/dev/null); then
-            printf 'Konflux check API failed; retrying (%s/40)\n' "$i"
+            printf 'Konflux check API failed; retrying (%s/120)\n' "$i"
             sleep 30
             continue
         fi
@@ -47,20 +48,20 @@ wait_for_konflux() {
         if [[ "$status" == "completed" && "$conclusion" != "success" ]]; then
             fail "Konflux build completed with conclusion: $conclusion"
         fi
-        printf 'Konflux build: status=%s, retrying in 30s (%s/40)\n' "$status" "$i"
+        printf 'Konflux build: status=%s, retrying in 30s (%s/120)\n' "$status" "$i"
         sleep 30
     done
-    fail "Konflux build did not complete within 20 minutes"
+    fail "Konflux build did not complete within 60 minutes"
 }
 
 wait_for_konflux
 
-for attempt in $(seq 1 5); do
-    if docker pull "$image"; then
+for attempt in $(seq 1 10); do
+    if docker pull --platform linux/amd64 "$image"; then
         break
     fi
-    [[ "$attempt" == "5" ]] && fail "failed to pull $image after 5 attempts"
-    sleep 15
+    [[ "$attempt" == "10" ]] && fail "failed to pull $image after 10 attempts"
+    sleep 30
 done
 
 manifest=$(docker buildx imagetools inspect "$image" --format '{{json .Manifest}}')
@@ -68,7 +69,7 @@ digest=$(printf '%s' "$manifest" | jq -r '.digest // empty')
 [[ "$digest" == sha256:* ]] || fail "cannot resolve a sha256 digest for $image"
 digest_ref="${KONFLUX_IMAGE_REPOSITORY}@${digest}"
 
-docker pull "$digest_ref" >/dev/null
+docker pull --platform linux/amd64 "$digest_ref" >/dev/null
 revision=$(docker image inspect "$digest_ref" --format '{{ index .Config.Labels "git.commit" }}')
 [[ "$revision" == "$HEAD_SHA" ]] || fail "image source revision $revision does not match PR head $HEAD_SHA"
 
