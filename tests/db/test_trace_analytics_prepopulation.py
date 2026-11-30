@@ -36,6 +36,8 @@ from tests.db.test_trace_analytics_migration import (
     _table,
 )
 
+RHOAI_35_REVISION = "a8b9c0d1e2f3"
+
 
 @pytest.fixture(scope="module", autouse=True)
 def _upgrade_external_db_to_head_after_module():
@@ -80,8 +82,9 @@ def _upgrade_and_count_analytics_updates(engine, config):
     return update_counts
 
 
-def test_prepopulation_is_non_destructive_and_idempotent(tmp_path):
-    engine, _ = _prepare_database(tmp_path)
+@pytest.mark.parametrize("revision", [PREVIOUS_REVISION, RHOAI_35_REVISION])
+def test_prepopulation_is_non_destructive_and_idempotent(tmp_path, revision):
+    engine, _ = _prepare_database(tmp_path, revision)
     try:
         with engine.begin() as conn:
             _seed_legacy_analytics_data(conn)
@@ -92,7 +95,7 @@ def test_prepopulation_is_non_destructive_and_idempotent(tmp_path):
             spans=prepopulation.EntityPrepopulationStats(scanned=4, updated=4),
             assessments=prepopulation.EntityPrepopulationStats(scanned=6, updated=6),
         )
-        assert _schema_revision(engine) == PREVIOUS_REVISION
+        assert _schema_revision(engine) == revision
 
         inspector = sa.inspect(engine)
         assert "dimension_attributes" in {
@@ -149,12 +152,14 @@ def test_prepopulation_is_non_destructive_and_idempotent(tmp_path):
         assert second.traces.updated == 0
         assert second.spans.updated == 0
         assert second.assessments.updated == 0
+        assert _schema_revision(engine) == revision
     finally:
         engine.dispose()
 
 
-def test_prepopulation_resumes_after_a_committed_batch(tmp_path, monkeypatch):
-    engine, _ = _prepare_database(tmp_path)
+@pytest.mark.parametrize("revision", [PREVIOUS_REVISION, RHOAI_35_REVISION])
+def test_prepopulation_resumes_after_a_committed_batch(tmp_path, monkeypatch, revision):
+    engine, _ = _prepare_database(tmp_path, revision)
     try:
         with engine.begin() as conn:
             _seed_legacy_analytics_data(conn)
@@ -181,6 +186,7 @@ def test_prepopulation_resumes_after_a_committed_batch(tmp_path, monkeypatch):
         monkeypatch.setattr(prepopulation, "_trace_batch", fail_on_second_trace_batch)
         with pytest.raises(RuntimeError, match="simulated interruption"):
             prepopulation.prepopulate_trace_analytics(engine, batch_size=1)
+        assert _schema_revision(engine) == revision
 
         with engine.connect() as conn:
             trace_info = _table(conn, "trace_info")
@@ -194,6 +200,7 @@ def test_prepopulation_resumes_after_a_committed_batch(tmp_path, monkeypatch):
         monkeypatch.setattr(prepopulation, "_trace_batch", original_trace_batch)
         stats = prepopulation.prepopulate_trace_analytics(engine, batch_size=1)
         assert stats.traces.updated == 1
+        assert _schema_revision(engine) == revision
         with engine.connect() as conn:
             trace_info = _table(conn, "trace_info")
             assert (
@@ -349,8 +356,9 @@ def test_prepopulation_clears_stale_values_and_preserves_metric_precedence(tmp_p
         engine.dispose()
 
 
-def test_prepopulation_rejects_an_incompatible_existing_column(tmp_path):
-    engine, _ = _prepare_database(tmp_path)
+@pytest.mark.parametrize("revision", [PREVIOUS_REVISION, RHOAI_35_REVISION])
+def test_prepopulation_rejects_an_incompatible_existing_column(tmp_path, revision):
+    engine, _ = _prepare_database(tmp_path, revision)
     try:
         with engine.begin() as conn:
             Operations(MigrationContext.configure(conn)).add_column(
@@ -420,8 +428,9 @@ def test_prepopulation_preserves_unpromoted_dimension_content(tmp_path):
         engine.dispose()
 
 
-def test_final_migration_repairs_legacy_writes_after_prepopulation(tmp_path):
-    engine, config = _prepare_database(tmp_path)
+@pytest.mark.parametrize("revision", [PREVIOUS_REVISION, RHOAI_35_REVISION])
+def test_final_migration_repairs_legacy_writes_after_prepopulation(tmp_path, revision):
+    engine, config = _prepare_database(tmp_path, revision)
     try:
         with engine.begin() as conn:
             _seed_legacy_analytics_data(conn)
@@ -523,13 +532,73 @@ def test_final_migration_skips_fully_prepopulated_rows(tmp_path):
         engine.dispose()
 
 
-def test_prepopulation_rejects_the_wrong_revision(tmp_path):
-    engine, config = _prepare_database(tmp_path)
+@pytest.mark.parametrize(
+    "revisions",
+    [(), ("unknown",), (PREVIOUS_REVISION, RHOAI_35_REVISION), (REVISION,)],
+)
+def test_prepopulation_rejects_unsupported_heads_before_writes(tmp_path, revisions, monkeypatch):
+    engine, config = _prepare_database(
+        tmp_path, REVISION if revisions == (REVISION,) else RHOAI_35_REVISION
+    )
+    saved_versions = None
     try:
-        command.upgrade(config, REVISION)
-        with pytest.raises(RuntimeError, match="must run before the trace analytics migration"):
+        if revisions != (REVISION,):
+            with engine.begin() as conn:
+                version = _table(conn, "alembic_version")
+                saved_versions = [row[0] for row in conn.execute(version.select())]
+                conn.execute(version.delete())
+                if revisions:
+                    conn.execute(version.insert(), [{"version_num": rev} for rev in revisions])
+
+        ensure_columns = Mock()
+        run_batches = Mock()
+        monkeypatch.setattr(prepopulation, "ensure_analytics_columns", ensure_columns)
+        monkeypatch.setattr(prepopulation, "_run_entity_batches", run_batches)
+        with pytest.raises(
+            RuntimeError,
+            match="must run before the trace analytics migration.*Prepopulation is optional",
+        ):
             prepopulation.prepopulate_trace_analytics(engine)
+        ensure_columns.assert_not_called()
+        run_batches.assert_not_called()
     finally:
+        # Restore the revision rows before teardown: the module fixture upgrades the
+        # shared external database to head, which cannot start from an emptied,
+        # invalid, or multi-headed version table.
+        if saved_versions is not None:
+            with engine.begin() as conn:
+                version = _table(conn, "alembic_version")
+                conn.execute(version.delete())
+                if saved_versions:
+                    conn.execute(version.insert(), [{"version_num": rev} for rev in saved_versions])
+        engine.dispose()
+
+
+def test_prepopulation_rejects_a_known_head_with_missing_source_columns(tmp_path, monkeypatch):
+    engine, _ = _prepare_database(tmp_path, RHOAI_35_REVISION)
+    try:
+        with engine.begin() as conn:
+            Operations(MigrationContext.configure(conn)).drop_column(
+                "spans", "dimension_attributes"
+            )
+        ensure_columns = Mock()
+        monkeypatch.setattr(prepopulation, "ensure_analytics_columns", ensure_columns)
+        with pytest.raises(RuntimeError, match=r"spans.*missing required.*dimension_attributes"):
+            prepopulation.prepopulate_trace_analytics(engine)
+        ensure_columns.assert_not_called()
+        assert _schema_revision(engine) == RHOAI_35_REVISION
+    finally:
+        # Restore the column before teardown: upgrading to head runs the analytics
+        # migration, which requires spans.dimension_attributes to exist.
+        with engine.begin() as conn:
+            Operations(MigrationContext.configure(conn)).add_column(
+                "spans",
+                sa.Column(
+                    "dimension_attributes",
+                    mssql.JSON() if conn.dialect.name == "mssql" else sa.JSON(),
+                    nullable=True,
+                ),
+            )
         engine.dispose()
 
 
@@ -770,8 +839,9 @@ def test_prepopulation_span_metric_lookup_compiles_for_supported_dialects(
     )
 
 
-def test_prepopulation_cli(tmp_path):
-    engine, _ = _prepare_database(tmp_path)
+@pytest.mark.parametrize("revision", [PREVIOUS_REVISION, RHOAI_35_REVISION])
+def test_prepopulation_cli(tmp_path, revision):
+    engine, _ = _prepare_database(tmp_path, revision)
     try:
         with engine.begin() as conn:
             _seed_legacy_analytics_data(conn)
@@ -789,6 +859,7 @@ def test_prepopulation_cli(tmp_path):
         assert "Assessments: scanned=6, updated=6" in result.output
         assert "without advancing the Alembic revision" in result.output
         assert "Run `mlflow db upgrade`" in result.output
+        assert _schema_revision(engine) == revision
     finally:
         engine.dispose()
 

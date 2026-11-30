@@ -189,8 +189,8 @@ the migration promotes denormalized values to authoritative columns and removes 
 representations.
 
 For large databases, the optional prepopulation command can reduce final migration downtime. It
-must run while the database is at the migration's immediate predecessor revision
-`b7e2c1a4d9f3`:
+must run while the database is at a revision accepted by the command; it refuses to run otherwise
+and reports the accepted revisions:
 
 ```bash
 mlflow db prepopulate-trace-analytics <database-url>

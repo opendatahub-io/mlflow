@@ -34,12 +34,11 @@ TOKEN_COLUMN_BY_KEY = TOKEN_COLUMNS
 COST_COLUMN_BY_KEY = COST_COLUMNS
 _json_object = json_object
 
-# Must equal the down_revision of the trace analytics migration (75868b020152): prepopulation runs
-# on a database sitting at exactly that revision, then the migration finishes. The companion
-# backfill module is frozen with that revision, while this literal keeps the app module independent
-# of Alembic migration imports. A parity test keeps it aligned after a rebase reparents the
-# migration.
+# Keep the canonical predecessor aligned with the down_revision of 75868b020152. The 3.5 MLflow
+# builds end earlier in the chain, before intervening revisions that leave the legacy analytics
+# schema intact. Accept only these explicit heads; the source-schema checks still apply.
 PREPOPULATION_SCHEMA_REVISION = "b7e2c1a4d9f3"
+_ACCEPTED_SOURCE_REVISIONS = frozenset({PREPOPULATION_SCHEMA_REVISION, "a8b9c0d1e2f3"})
 DEFAULT_BATCH_SIZE = 250
 DEFAULT_PROGRESS_EVERY_BATCHES = 100
 
@@ -96,12 +95,16 @@ ProgressCallback = Callable[[str, EntityPrepopulationStats], None]
 
 def _validate_schema_revision(connection: sa.Connection) -> None:
     revisions = MigrationContext.configure(connection).get_current_heads()
-    if revisions != (PREPOPULATION_SCHEMA_REVISION,):
+    if len(revisions) != 1 or revisions[0] not in _ACCEPTED_SOURCE_REVISIONS:
         found = ", ".join(revisions) if revisions else "no Alembic revision"
+        accepted = ", ".join(sorted(_ACCEPTED_SOURCE_REVISIONS))
         raise RuntimeError(
-            "Trace analytics prepopulation requires database revision "
-            f"{PREPOPULATION_SCHEMA_REVISION!r}; found {found}. The command must run before "
-            "the trace analytics migration."
+            "Trace analytics prepopulation requires exactly one Alembic head from "
+            f"{accepted}; found {found}. The command must run before "
+            "the trace analytics migration. Prepopulation is optional: "
+            "'mlflow db upgrade' applies the same backfill while running the "
+            "trace analytics migration, so a database at another supported head "
+            "can skip prepopulation and upgrade normally."
         )
 
 

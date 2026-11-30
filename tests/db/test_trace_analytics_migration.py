@@ -72,7 +72,7 @@ def _identity_insert(conn, table_name):
         conn.execute(sa.text(f"SET IDENTITY_INSERT {table_name} OFF"))
 
 
-def _prepare_database(tmp_path):
+def _prepare_database(tmp_path, revision=PREVIOUS_REVISION):
     if USE_EXTERNAL_DB:
         engine = sa.create_engine(DB_URI)
         with engine.begin() as conn:
@@ -86,7 +86,7 @@ def _prepare_database(tmp_path):
         engine = sa.create_engine(db_url)
         InitialBase.metadata.create_all(engine)
         config = _get_alembic_config(db_url)
-    command.upgrade(config, PREVIOUS_REVISION)
+    command.upgrade(config, revision)
     return engine, config
 
 
