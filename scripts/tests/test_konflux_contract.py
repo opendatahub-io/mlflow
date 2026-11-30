@@ -64,6 +64,27 @@ class PipelineContractTest(unittest.TestCase):
             any("spec.params.git-url must be '{{source_url}}'" in item for item in checker.failures)
         )
 
+    def test_namespace_annotation_cannot_mask_metadata_namespace(self) -> None:
+        text = (REPOSITORY_ROOT / PIPELINE_PATH).read_text(encoding="utf-8")
+        text = text.replace(
+            "  annotations:\n", "  annotations:\n    namespace: open-data-hub-tenant\n", 1
+        )
+        text, replacements = re.subn(
+            r"(?m)^  namespace: open-data-hub-tenant$",
+            "  namespace: another-tenant",
+            text,
+        )
+        self.assertEqual(replacements, 1)
+
+        checker = ContractChecker(self.make_pipeline_fixture(text), "opendatahub")
+        checker.check_pipeline()
+        self.assertTrue(
+            any(
+                "PipelineRun namespace must be open-data-hub-tenant" in item
+                for item in checker.failures
+            )
+        )
+
     def test_red_hat_data_services_profile_accepts_its_pipeline_values(self) -> None:
         text = (REPOSITORY_ROOT / PIPELINE_PATH).read_text(encoding="utf-8")
         replacements = {
