@@ -1,7 +1,7 @@
 # PR build validation
 
-This workflow simulates the Konflux PR build for the single artifact declared in
-`.tekton/mlflow-pull-request.yaml`:
+This workflow validates both the Konflux input contract and the image that the
+Konflux PR PipelineRun publishes for `.tekton/mlflow-pull-request.yaml`:
 
 `quay.io/opendatahub/mlflow:odh-pr`
 
@@ -13,23 +13,37 @@ prefetch inputs, the package-manager locks and the final image.
 
 | Job | Command | What it proves |
 | --- | --- | --- |
-| `check-skip` | inline shell gate | One skip decision for the whole workflow, including title, label and changed-file filtering |
-| `static-contract` | `bash scripts/validate-build.sh static` | Tekton inputs, Dockerfile stages/CMD, RPM lock coverage, checked-in Yarn inputs and workflow hardening still agree |
+| `check-skip` | `scripts/konflux_skip_gate.py` | One fail-closed skip decision for the whole workflow; titles, labels and unknown changed paths cannot skip validation |
+| `static-contract` | unit tests plus `bash scripts/validate-build.sh static` | Tekton inputs, target-specific product values, Dockerfile stages/CMD, RPM lock coverage, checked-in Yarn inputs and workflow hardening still agree |
 | `python-hermetic-preflight` | `bash scripts/validate-build.sh python-hermetic` | Each pinned Python requirements file can be installed after a warm cache is populated and the venv is deleted; source wheels build offline |
 | `yarn-hermetic-preflight` | `bash scripts/validate-build.sh yarn-hermetic` | The checked-in Yarn 4 release, lockfile and vendored inputs install with immutable/offline/global-cache settings |
 | `image-validation` | `bash scripts/validate-build.sh image` | The real `Dockerfile.konflux` image builds for `linux/amd64`, contains the expected distributions/UI/entry points/policy/non-root user and serves `/health`, `/version` and the UI |
-| `summary` | inline Python | The only required status: fails if a validation job unexpectedly skips, fails or is cancelled |
+| `konflux-image` | `scripts/validate-konflux-image.sh` | The published Konflux image is pulled by digest, its `git.commit` label matches the PR head, and the same contract/runtime checks run against that digest |
+| `summary` | `scripts/konflux_summary.py` | Fails if a validation job unexpectedly skips, fails or is cancelled, or if a skip uses an unreviewed reason |
 
 ## Contract checked by `static-contract`
 
 The PipelineRun is the source of truth:
 
+- `spec.params.git-url: '{{source_url}}'` and `spec.params.revision: '{{revision}}'`
+  build the PR head rather than a fixed branch;
 - `dockerfile: Dockerfile.konflux`
 - `path-context: .`
 - `hermetic: 'true'`
 - one output image and one PR PipelineRun
 - four prefetch inputs: two pip groups, one Yarn group and one RPM group
 - four build platforms: `amd64`, `arm64`, `ppc64le`, `s390x`
+
+The checker selects expected product values by target repository through
+`KONFLUX_TARGET` (or `--target`):
+
+- `opendatahub` uses the `quay.io/opendatahub` image, the ODH central pipeline
+  repository and `open-data-hub-tenant`.
+- `red-hat-data-services` uses the RHDS image, central repository, pipeline path,
+  namespace and additional tags.
+
+Both profiles use the same shared Dockerfile, prefetch, architecture and lockfile
+assertions. The settings must not be mixed between profiles.
 
 The checker also verifies:
 
@@ -47,7 +61,8 @@ The checker also verifies:
   the server help path and both Kubernetes plugin entry points remain in the
   Dockerfile;
 - the checked-in Yarn release, `yarn.lock`, patch files and vendored
-  `@databricks/design-system` assets all exist;
+  `@databricks/design-system` assets all exist and resolve inside the checkout,
+  including workspace `package.json`, vendor `main` and vendor `types` targets;
 - the final stage still runs as UID 1001 with `DEFAULT:PQ` and keeps the
   reviewed server CMD.
 
@@ -64,14 +79,20 @@ multi-arch proof. Actual multi-arch assembly remains owned by
 
 ```bash
 bash scripts/validate-build.sh static
+KONFLUX_TARGET=red-hat-data-services bash scripts/validate-build.sh static
 bash scripts/validate-build.sh python-hermetic
 bash scripts/validate-build.sh yarn-hermetic
 bash scripts/validate-build.sh image
+
+docker pull quay.io/opendatahub/mlflow@sha256:<digest>
+KONFLUX_IMAGE_REF=quay.io/opendatahub/mlflow@sha256:<digest> \
+  bash scripts/validate-build.sh image-existing
 ```
 
 Requirements:
 
-- `static`: Python 3.10 or newer; no third-party packages.
+- `static`: Python 3.10 or newer; no third-party packages. Run the regression
+  suite with `python3 -m unittest discover -s scripts/tests -v`.
 - `python-hermetic`: Python 3.12, `uv`, a C compiler, and on `linux/amd64`
   `pg_config` (Ubuntu `libpq-dev`). The pinned `psycopg2` release is sdist-only
   on Linux; the UBI `python-312` builder contains `pg_config`.
@@ -90,17 +111,38 @@ skipping.
 ## Skip gate
 
 The workflow runs on `workflow_dispatch` and on pull request `opened`,
-`synchronize`, `reopened`, `edited`, `labeled` and `unlabeled` events.
+`synchronize` and `reopened` events.
 
-- `[skip konflux-sim]` in the PR title, or the `skip-konflux-sim` label, skips
-  validation.
-- A pull request that changes no build-relevant file also skips validation.
+- A pull request may skip only when every changed path is explicitly classified
+  as non-build input, or when its diff is empty.
+- Unknown paths force validation. This includes `.gitmodules`, every Dockerfile
+  ignore file such as `Dockerfile.dockerignore` and
+  `Dockerfile.konflux.dockerignore`, `.tekton/`, build scripts and all other
+  unclassified files.
+- PR titles and labels are not skip inputs.
 - `workflow_dispatch` never skips.
 - PR-controlled text is passed through `env:`, never interpolated into a
   `run:` script.
+- Changed files come from a NUL-delimited, no-renames `git diff` against the PR
+  merge base, so quoted Unicode paths and renames cannot hide a build input.
+- The summary accepts a successful skip only for the reviewed reasons
+  `documentation-only` and `no-changed-files`.
 
-Workflow-level `paths:` filters are not used, so the required `summary` check
+Workflow-level `paths:` filters are not used, so the `summary` job
 always runs and distinguishes an intentional skip from a job that never ran.
+
+## Published-image validation
+
+`image-validation` builds locally for fast feedback, but it is not evidence for
+the artifact a consumer receives. The `konflux-image` job waits for the
+`Red Hat Konflux / mlflow-on-pull-request` check, pulls
+`quay.io/opendatahub/mlflow:odh-pr-<head-sha>`, resolves the manifest-list
+digest with `docker buildx imagetools inspect`, pulls the immutable digest
+reference, and requires the image's `git.commit` label to equal the PR head SHA.
+It then runs the in-image contract and runtime smoke checks against that digest
+and records the source SHA, digest and pull reference in the job summary.
+
+The digest is resolved dynamically; it is never hardcoded in the repository.
 
 ## What this cannot catch
 
@@ -112,11 +154,28 @@ always runs and distinguishes an intentional skip from a job that never ran.
   cachi2 environment and names the pinned-central follow-up.
 - MLflow operator readiness, `DataScienceCluster` convergence and Kubernetes
   deployment behaviour. Those are owned by `mlflow-operator` / the operator
-  stack, not this image repository.
+  stack, not this image repository. The paired operator-side work is tracked in
+  https://github.com/opendatahub-io/mlflow-operator/pull/290.
 - The full upstream Python and JavaScript suites. Those stay in their existing
   workflows; this gate is focused on the shipped Konflux artifact.
 - The real Hermeto transport. The Python/Yarn jobs prove the dependency closure
-  from isolated caches, while `image-validation` proves the Dockerfile build.
+  from isolated caches, while `image-validation` proves the Dockerfile build and
+  `konflux-image` proves the published PR artifact.
+
+## Required-check rollout
+
+`summary` is advisory until all of the following have been completed:
+
+1. The digest-backed `konflux-image` job passes against the candidate PR image.
+2. The paired operator change is validated with the intended MLflow image digest,
+   not a locally rebuilt image.
+3. The candidate operator and source-commit manifests run on OpenShift with
+   service-CA provisioning, TLS secrets, ServiceMonitors, module readiness and
+   MLflow readiness recorded together with the source SHA, operator digest,
+   MLflow digest and OpenShift version.
+
+The Kind and GitHub-hosted jobs cannot prove the OpenShift service-CA/TLS path,
+so they do not justify making `summary` a required check by themselves.
 
 ## Historical evidence and guardrails
 

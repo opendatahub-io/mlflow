@@ -38,6 +38,7 @@ Modes:
   python-hermetic  Warm an isolated uv cache, delete the venv, then install offline.
   yarn-hermetic    Warm the Yarn global cache, delete node_modules, then install offline.
   image            Build Dockerfile.konflux for linux/amd64, inspect the image and smoke the server.
+  image-existing   Validate a pre-pulled linux/amd64 image from KONFLUX_IMAGE_REF.
 EOF
 }
 
@@ -484,6 +485,27 @@ runtime_smoke() (
     docker logs --tail 20 "$container" 2>&1
 )
 
+assert_and_smoke_image() {
+    local image=$1
+    local workdir=$2
+    local architecture
+    if ! architecture=$(docker image inspect -f '{{.Architecture}}' "$image" 2>/dev/null); then
+        fail "image $image is not available locally"
+    fi
+    [[ "$architecture" == "amd64" ]] || fail "expected an amd64 image, docker reports $architecture"
+
+    log "::group::in-image contract assertions"
+    docker run --rm --platform linux/amd64 \
+        --entrypoint /bin/bash \
+        -v "$ROOT_DIR/scripts/validate-image.sh:/tmp/validate-image.sh:ro" \
+        "$image" /tmp/validate-image.sh
+    log "::endgroup::"
+
+    log "::group::runtime smoke"
+    runtime_smoke "$image" "$workdir"
+    log "::endgroup::"
+}
+
 image_validation() {
     require_command docker
     require_command curl
@@ -510,21 +532,26 @@ image_validation() {
     docker build --platform linux/amd64 --progress=plain -f "$ROOT_DIR/Dockerfile.konflux" -t "$image" "$ROOT_DIR"
     log "::endgroup::"
 
-    local architecture
-    architecture=$(docker image inspect -f '{{.Architecture}}' "$image")
-    [[ "$architecture" == "amd64" ]] || fail "expected an amd64 image, docker reports $architecture"
-
-    log "::group::in-image contract assertions"
-    docker run --rm --platform linux/amd64 \
-        --entrypoint /bin/bash \
-        -v "$ROOT_DIR/scripts/validate-image.sh:/tmp/validate-image.sh:ro" \
-        "$image" /tmp/validate-image.sh
-    log "::endgroup::"
-
-    log "::group::runtime smoke"
-    runtime_smoke "$image" "$workdir"
-    log "::endgroup::"
+    assert_and_smoke_image "$image" "$workdir"
     log "PASS: image build and runtime smoke"
+}
+
+image_existing_validation() {
+    require_command docker
+    require_command curl
+    require_command python3
+    docker info >/dev/null 2>&1 || fail "Docker daemon is not available"
+
+    : "${KONFLUX_IMAGE_REF:?KONFLUX_IMAGE_REF is required}"
+    [[ "$KONFLUX_IMAGE_REF" == *"@sha256:"* ]] ||
+        fail "KONFLUX_IMAGE_REF must be pinned by sha256 digest"
+
+    local workdir
+    workdir=$(make_workdir image-existing)
+    cleanup_paths+=("$workdir")
+
+    assert_and_smoke_image "$KONFLUX_IMAGE_REF" "$workdir"
+    log "PASS: existing image contract and runtime smoke: $KONFLUX_IMAGE_REF"
 }
 
 mode=${1:-}
@@ -541,6 +568,9 @@ case "$mode" in
         ;;
     image)
         image_validation
+        ;;
+    image-existing)
+        image_existing_validation
         ;;
     -h | --help | help)
         usage
