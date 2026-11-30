@@ -84,9 +84,10 @@ bash scripts/validate-build.sh python-hermetic
 bash scripts/validate-build.sh yarn-hermetic
 bash scripts/validate-build.sh image
 
-docker pull quay.io/opendatahub/mlflow@sha256:<digest>
-KONFLUX_IMAGE_REF=quay.io/opendatahub/mlflow@sha256:<digest> \
-  bash scripts/validate-build.sh image-existing
+DIGEST="sha256:REPLACE_WITH_MANIFEST_DIGEST"
+IMAGE="quay.io/opendatahub/mlflow@${DIGEST}"
+docker pull "$IMAGE"
+KONFLUX_IMAGE_REF="$IMAGE" bash scripts/validate-build.sh image-existing
 ```
 
 Requirements:

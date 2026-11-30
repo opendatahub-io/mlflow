@@ -208,7 +208,7 @@ class ContractChecker:
             f"PipelineRun must resolve {self.target['pipeline_path']}",
         )
         self.require(
-            _yaml_scalar(text, "namespace") == self.target["namespace"],
+            _metadata_namespace(text) == self.target["namespace"],
             f"PipelineRun namespace must be {self.target['namespace']}",
         )
         additional_tags = _param_list(params, "additional-tags")
@@ -949,6 +949,25 @@ def _spec_params(text: str) -> str:
 def _pipeline_ref_params(text: str) -> str:
     spec = _mapping_block(text, "spec", 0)
     return _mapping_block(_mapping_block(spec, "pipelineRef", 2), "params", 4)
+
+
+def _mapping_scalar(text: str, key: str, indent: int) -> str | None:
+    prefix = " " * indent + f"{key}:"
+    for line in text.splitlines():
+        if not line.startswith(prefix):
+            continue
+        value = line[len(prefix) :].strip()
+        if not value:
+            continue
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        return value
+    return None
+
+
+def _metadata_namespace(text: str) -> str | None:
+    metadata = _mapping_block(text, "metadata", 0)
+    return _mapping_scalar(metadata, "namespace", 2)
 
 
 def _template_matches(value: str | None, name: str) -> bool:
