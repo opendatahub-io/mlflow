@@ -10,15 +10,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import posixpath
 import re
 import shlex
 import sys
 from pathlib import Path
 
-EXPECTED_IMAGE = "quay.io/opendatahub/mlflow:odh-pr"
 EXPECTED_DOCKERFILE = "Dockerfile.konflux"
-EXPECTED_PIPELINE = "pipeline/multi-arch-container-build.yaml"
 EXPECTED_PLATFORMS = (
     "linux-extra-fast/amd64",
     "linux-m2xlarge/arm64",
@@ -50,14 +49,40 @@ EXPECTED_CMD = [
     "--serve-artifacts",
 ]
 
+TARGETS = {
+    "opendatahub": {
+        "image": "quay.io/opendatahub/mlflow:odh-pr",
+        "central_url": "https://github.com/opendatahub-io/odh-konflux-central.git",
+        "pipeline_path": "pipeline/multi-arch-container-build.yaml",
+        "pipeline_revision": "main",
+        "namespace": "open-data-hub-tenant",
+        "additional_tag": "odh-pr-{{revision}}",
+        "central_label": "odh-konflux-central",
+    },
+    "red-hat-data-services": {
+        "image": "quay.io/rhoai/pull-request-pipelines:mlflow-{{revision}}",
+        "central_url": "https://github.com/red-hat-data-services/konflux-central.git",
+        "pipeline_path": "pipelines/multi-arch-container-build.yaml",
+        "pipeline_revision": "{{ target_branch }}",
+        "namespace": "rhoai-tenant",
+        "additional_tag": "pr-{{pull_request_number}}-into-{{target_branch}}",
+        "central_label": "red-hat-data-services/konflux-central",
+    },
+}
+DEFAULT_TARGET = "opendatahub"
+
 
 def _emit(message: str) -> None:
     sys.stdout.write(message + "\n")
 
 
 class ContractChecker:
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, target: str = DEFAULT_TARGET) -> None:
+        if target not in TARGETS:
+            raise ValueError(f"unknown target {target!r}; choose from {sorted(TARGETS)}")
         self.root = root.resolve()
+        self.target_name = target
+        self.target = TARGETS[target]
         self.passed = 0
         self.failures: list[str] = []
         self.warnings: list[str] = []
@@ -72,7 +97,9 @@ class ContractChecker:
         self.warnings.append(message)
 
     def read(self, relative: str) -> str:
-        path = self.root / relative
+        path = self.resolve_inside_root(self.root / relative, relative)
+        if path is None:
+            return ""
         if not path.is_file():
             self.require(False, f"{relative} is missing")
             return ""
@@ -140,34 +167,58 @@ class ContractChecker:
         if not text:
             return
 
+        params = _spec_params(text)
+        ref_params = _pipeline_ref_params(text)
+
         self.require(
-            _param_scalar(text, "dockerfile") == EXPECTED_DOCKERFILE,
+            _template_matches(_param_scalar(params, "git-url"), "source_url"),
+            "PipelineRun spec.params.git-url must be '{{source_url}}' so Konflux "
+            "builds the PR head",
+        )
+        self.require(
+            _template_matches(_param_scalar(params, "revision"), "revision"),
+            "PipelineRun spec.params.revision must be '{{revision}}' so Konflux builds the PR head",
+        )
+        self.require(
+            _param_scalar(params, "dockerfile") == EXPECTED_DOCKERFILE,
             f"PipelineRun dockerfile must be {EXPECTED_DOCKERFILE}",
         )
         self.require(
-            _param_scalar(text, "path-context") == ".",
+            _param_scalar(params, "path-context") == ".",
             "PipelineRun path-context must be . so the prefetch and image share one context",
         )
         self.require(
-            _param_scalar(text, "hermetic") == "true",
+            _param_scalar(params, "hermetic") == "true",
             "PipelineRun hermetic must be true",
         )
         self.require(
-            _param_scalar(text, "output-image") == EXPECTED_IMAGE,
-            f"PipelineRun output-image must be {EXPECTED_IMAGE}",
+            _param_scalar(params, "output-image") == self.target["image"],
+            f"PipelineRun output-image must be {self.target['image']}",
         )
         self.require(
-            _param_scalar(text, "pathInRepo") == EXPECTED_PIPELINE,
-            f"PipelineRun must resolve {EXPECTED_PIPELINE}",
+            _param_scalar(ref_params, "url") == self.target["central_url"],
+            f"PipelineRun must resolve {self.target['central_url']}",
         )
-        pipeline_url = _param_scalar(text, "url") or ""
         self.require(
-            "odh-konflux-central" in pipeline_url,
-            "PipelineRun must resolve the odh-konflux-central pipeline",
+            _param_scalar(ref_params, "revision") == self.target["pipeline_revision"],
+            f"PipelineRun central revision must be {self.target['pipeline_revision']!r}",
+        )
+        self.require(
+            _param_scalar(ref_params, "pathInRepo") == self.target["pipeline_path"],
+            f"PipelineRun must resolve {self.target['pipeline_path']}",
+        )
+        self.require(
+            _yaml_scalar(text, "namespace") == self.target["namespace"],
+            f"PipelineRun namespace must be {self.target['namespace']}",
+        )
+        additional_tags = _param_list(params, "additional-tags")
+        self.require(
+            self.target["additional_tag"] in additional_tags,
+            f"PipelineRun additional-tags must include {self.target['additional_tag']!r}",
         )
 
-        self.check_build_platforms(text)
-        self.check_prefetch(text)
+        self.check_build_platforms(params)
+        self.check_prefetch(params)
         self.check_prefetch_resources(text)
 
     def check_build_platforms(self, text: str) -> None:
@@ -307,7 +358,7 @@ class ContractChecker:
                 self.warn(
                     "the PyPI prefetch has no binary.arch=:all: while the image targets four "
                     "architectures; confirm Hermeto fetches k8s/psycopg2 wheels for all legs "
-                    "and pin the follow-up in odh-konflux-central"
+                    f"and pin the follow-up in {self.target['central_label']}"
                 )
 
         for entry in yarn_entries:
@@ -332,7 +383,7 @@ class ContractChecker:
             self.warn(
                 "PipelineRun has no taskRunSpecs entry for prefetch-dependencies. "
                 "Yarn Berry prefetch has hung or timed out under memory pressure; "
-                "confirm the odh-konflux-central prefetch resources"
+                f"confirm the {self.target['central_label']} prefetch resources"
             )
             return
         block = text[start : start + 400]
@@ -340,16 +391,13 @@ class ContractChecker:
             self.warn(
                 "PipelineRun prefetch-dependencies does not keep the reviewed 6Gi "
                 "memory guard. Yarn Berry prefetch has hung or timed out without it; "
-                "confirm the odh-konflux-central task resources"
+                f"confirm the {self.target['central_label']} task resources"
             )
 
     def check_dockerfile(self) -> None:
-        dockerfile_path = self.root / EXPECTED_DOCKERFILE
-        self.require(dockerfile_path.is_file(), f"{EXPECTED_DOCKERFILE} is missing")
-        if not dockerfile_path.is_file():
+        text = self.read(EXPECTED_DOCKERFILE)
+        if not text:
             return
-
-        text = dockerfile_path.read_text(encoding="utf-8")
         stage_starts = list(re.finditer(r"(?m)^FROM\s+.+$", text))
         self.require(
             len(stage_starts) == 3,
@@ -479,8 +527,9 @@ class ContractChecker:
         )
         if "/cachi2/cachi2.env" in text and "/hermeto/hermeto.env" not in text:
             self.warn(
-                "Dockerfile sources only /cachi2/cachi2.env. If odh-konflux-central moves to "
-                "hermeto.repo without a matching buildah task, RPM downloads will be blocked. "
+                "Dockerfile sources only /cachi2/cachi2.env. If "
+                f"{self.target['central_label']} moves to hermeto.repo without a matching "
+                "buildah task, RPM downloads will be blocked. "
                 "Track this as a pinned-central follow-up; a local build cannot fix it"
             )
 
@@ -553,9 +602,11 @@ class ContractChecker:
 
     def check_yarn_inputs(self) -> None:
         js_dir = self.root / "mlflow/server/js"
-        yarnrc = js_dir / ".yarnrc.yml"
-        package_json = js_dir / "package.json"
-        yarn_lock = js_dir / "yarn.lock"
+        yarnrc = self.resolve_inside_root(js_dir / ".yarnrc.yml", "Yarn config")
+        package_json = self.resolve_inside_root(js_dir / "package.json", "Yarn package.json")
+        yarn_lock = self.resolve_inside_root(js_dir / "yarn.lock", "Yarn lockfile")
+        if yarnrc is None or package_json is None or yarn_lock is None:
+            return
         self.require(yarnrc.is_file(), "mlflow/server/js/.yarnrc.yml is missing")
         self.require(package_json.is_file(), "mlflow/server/js/package.json is missing")
         self.require(yarn_lock.is_file(), "mlflow/server/js/yarn.lock is missing")
@@ -611,8 +662,12 @@ class ContractChecker:
                 js_dir / workspace, f"Yarn workspace {workspace!r}"
             )
             if workspace_path is not None:
+                workspace_package = self.resolve_inside_root(
+                    workspace_path / "package.json",
+                    f"Yarn workspace {workspace!r} package.json",
+                )
                 self.require(
-                    (workspace_path / "package.json").is_file(),
+                    workspace_package is not None and workspace_package.is_file(),
                     f"Yarn workspace {workspace!r} has no package.json",
                 )
 
@@ -647,13 +702,17 @@ class ContractChecker:
                     f"Yarn patch reference {patch_ref!r} does not resolve to a checked-in file",
                 )
 
-        vendor = js_dir / "vendor/design-system"
-        vendor_package_path = vendor / "package.json"
+        vendor = self.resolve_inside_root(js_dir / "vendor/design-system", "vendored design-system")
+        if vendor is None:
+            return
+        vendor_package_path = self.resolve_inside_root(
+            vendor / "package.json", "vendored design-system package.json"
+        )
         self.require(
-            vendor_package_path.is_file(),
+            vendor_package_path is not None and vendor_package_path.is_file(),
             "vendored design-system package.json is missing",
         )
-        if vendor_package_path.is_file():
+        if vendor_package_path is not None and vendor_package_path.is_file():
             try:
                 vendor_package = json.loads(vendor_package_path.read_text(encoding="utf-8"))
             except json.JSONDecodeError as exc:
@@ -661,13 +720,21 @@ class ContractChecker:
             else:
                 for field in ("main", "types"):
                     value = vendor_package.get(field)
+                    target = (
+                        self.resolve_inside_root(vendor / value, f"vendored design-system {field}")
+                        if isinstance(value, str)
+                        else None
+                    )
                     self.require(
-                        isinstance(value, str) and (vendor / value).is_file(),
+                        target is not None and target.is_file(),
                         f"vendored design-system {field} target {value!r} is missing",
                     )
         for asset in ("dist/index.js", "dist/index.css", "dist-types/index.d.ts"):
+            asset_path = self.resolve_inside_root(
+                vendor / asset, f"vendored design-system asset {asset!r}"
+            )
             self.require(
-                (vendor / asset).is_file(),
+                asset_path is not None and asset_path.is_file(),
                 f"vendored design-system asset {asset!r} is missing",
             )
 
@@ -675,13 +742,52 @@ class ContractChecker:
         workflow = self.read(".github/workflows/pr-build-validation.yml")
         script = self.read("scripts/validate-build.sh")
         image_script = self.read("scripts/validate-image.sh")
-        if not workflow or not script or not image_script:
+        skip_gate = self.read("scripts/konflux_skip_gate.py")
+        summary_script = self.read("scripts/konflux_summary.py")
+        konflux_image_script = self.read("scripts/validate-konflux-image.sh")
+        if not all((
+            workflow,
+            script,
+            image_script,
+            skip_gate,
+            summary_script,
+            konflux_image_script,
+        )):
             return
 
         self.require("workflow_dispatch:" in workflow, "workflow must support workflow_dispatch")
         self.require(
-            all(event in workflow for event in ("edited", "labeled", "unlabeled")),
-            "workflow must rerun when PR title/labels change",
+            "PR_TITLE" not in workflow and "skip-konflux-sim" not in workflow,
+            "workflow must not allow PR title or label skip overrides",
+        )
+        self.require(
+            "scripts/konflux_skip_gate.py" in workflow,
+            "workflow must use the fail-closed skip gate",
+        )
+        self.require(
+            "scripts/konflux_summary.py" in workflow,
+            "workflow must use the fail-closed summary evaluator",
+        )
+        self.require(
+            "scripts/validate-konflux-image.sh" in workflow,
+            "workflow must validate the published Konflux image",
+        )
+        self.require(
+            "konflux-image:" in workflow,
+            "workflow must contain a job for the published Konflux image",
+        )
+        self.require(
+            "python3 -m unittest discover -s scripts/tests" in workflow,
+            "workflow must run the validation harness regression tests",
+        )
+        self.require(
+            workflow.count("github.event.pull_request.head.sha || github.sha") >= 5,
+            "validation jobs must build the PR head SHA that Konflux builds",
+        )
+        self.require(
+            workflow.count("github.event.pull_request.head.repo.full_name || github.repository")
+            >= 5,
+            "validation jobs must check out the PR head repository",
         )
         self.require(
             not re.search(r"(?m)^\s{4}paths(?:-ignore)?:", workflow),
@@ -692,8 +798,16 @@ class ContractChecker:
             "workflow must invoke scripts/validate-build.sh image",
         )
         self.require(
+            "scripts/validate-build.sh image-existing" in konflux_image_script,
+            "the Konflux image validator must exercise scripts/validate-build.sh image-existing",
+        )
+        self.require(
             image_script.startswith("#!/usr/bin/env bash\nset -euo pipefail\n"),
             "scripts/validate-image.sh must use the Bash shebang and set -euo pipefail",
+        )
+        self.require(
+            "KONFLUX_IMAGE_REF" in script,
+            "scripts/validate-build.sh must support validating an existing image",
         )
         self.require(
             "--entrypoint /bin/bash" in script and "/tmp/validate-image.sh" in script,
@@ -702,6 +816,19 @@ class ContractChecker:
         self.require(
             not re.search(r"(?m)^\s*matrix:", workflow),
             "workflow must build one artifact, not a matrix of architecture variants",
+        )
+        self.require(
+            ".gitmodules" in skip_gate and "documentation-only" in skip_gate,
+            "skip gate must default unclassified paths, including .gitmodules, to validation",
+        )
+        self.require(
+            "SAFE_SKIP_REASONS" in summary_script,
+            "summary must restrict successful skips to reviewed reasons",
+        )
+        self.require(
+            "git.commit" in konflux_image_script
+            and "docker buildx imagetools inspect" in konflux_image_script,
+            "Konflux image validation must record the digest and verify the source revision",
         )
 
         docker_builds = []
@@ -767,8 +894,8 @@ class ContractChecker:
             "needs.check-skip.outputs.should-skip == 'false'"
         )
         self.require(
-            workflow.count(validation_guard) == 4,
-            "all four validation jobs must require a successful explicit false skip decision",
+            workflow.count(validation_guard) == 5,
+            "all five validation jobs must require a successful explicit false skip decision",
         )
 
 
@@ -793,6 +920,41 @@ def _dockerfile_requirements_paths(text: str) -> set[str]:
     return paths
 
 
+def _line_indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" "))
+
+
+def _mapping_block(text: str, key: str, indent: int) -> str:
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        if _line_indent(line) != indent or line.strip() != f"{key}:":
+            continue
+        block: list[str] = []
+        for child in lines[index + 1 :]:
+            if child.strip():
+                child_indent = _line_indent(child)
+                if child_indent < indent:
+                    break
+                if child_indent == indent and not child.lstrip().startswith("-"):
+                    break
+            block.append(child)
+        return "\n".join(block)
+    return ""
+
+
+def _spec_params(text: str) -> str:
+    return _mapping_block(_mapping_block(text, "spec", 0), "params", 2)
+
+
+def _pipeline_ref_params(text: str) -> str:
+    spec = _mapping_block(text, "spec", 0)
+    return _mapping_block(_mapping_block(spec, "pipelineRef", 2), "params", 4)
+
+
+def _template_matches(value: str | None, name: str) -> bool:
+    return value is not None and re.fullmatch(r"\{\{\s*" + re.escape(name) + r"\s*\}\}", value)
+
+
 def _param_scalar(text: str, name: str) -> str | None:
     match = re.search(
         rf"(?m)^\s*-\s+name:\s*{re.escape(name)}\s*\n\s*value:\s*(?P<value>[^\n]*)$",
@@ -814,11 +976,15 @@ def _param_list(text: str, name: str) -> list[str]:
     )
     if not match:
         return []
-    return [
-        re.sub(r"^\s*-\s*", "", line).strip()
-        for line in match.group("body").splitlines()
-        if line.strip()
-    ]
+    values: list[str] = []
+    for line in match.group("body").splitlines():
+        if not line.strip():
+            continue
+        value = re.sub(r"^\s*-\s*", "", line).strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        values.append(value)
+    return values
 
 
 def _yaml_list(text: str, key: str) -> list[str]:
@@ -914,8 +1080,14 @@ def main() -> int:
         default=Path(__file__).resolve().parents[1],
         help="Repository root",
     )
+    parser.add_argument(
+        "--target",
+        choices=sorted(TARGETS),
+        default=os.environ.get("KONFLUX_TARGET", DEFAULT_TARGET),
+        help="Product target profile (default: KONFLUX_TARGET or opendatahub)",
+    )
     args = parser.parse_args()
-    return ContractChecker(args.root).run()
+    return ContractChecker(args.root, args.target).run()
 
 
 if __name__ == "__main__":

@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+fail() {
+    printf 'FAIL: %s\n' "$*" >&2
+    exit 1
+}
+
+require_command() {
+    command -v "$1" >/dev/null 2>&1 || fail "required command '$1' is not installed"
+}
+
+: "${GH_TOKEN:?GH_TOKEN is required}"
+: "${REPO:?REPO is required}"
+: "${HEAD_SHA:?HEAD_SHA is required}"
+: "${KONFLUX_IMAGE_REPOSITORY:?KONFLUX_IMAGE_REPOSITORY is required}"
+: "${KONFLUX_IMAGE_TAG_PREFIX:?KONFLUX_IMAGE_TAG_PREFIX is required}"
+: "${KONFLUX_CHECK_NAME:?KONFLUX_CHECK_NAME is required}"
+
+require_command gh
+require_command jq
+require_command docker
+require_command python3
+
+image="${KONFLUX_IMAGE_REPOSITORY}:${KONFLUX_IMAGE_TAG_PREFIX}${HEAD_SHA}"
+
+wait_for_konflux() {
+    local status=pending conclusion="" response result i
+    for i in $(seq 1 40); do
+        if ! response=$(timeout 15 gh api --paginate --slurp \
+            "repos/${REPO}/commits/${HEAD_SHA}/check-runs?per_page=100" 2>/dev/null); then
+            printf 'Konflux check API failed; retrying (%s/40)\n' "$i"
+            sleep 30
+            continue
+        fi
+        result=$(printf '%s' "$response" | jq -c --arg name "$KONFLUX_CHECK_NAME" '
+            [.[].check_runs[] | select(.app.slug == "red-hat-konflux" and .name == $name)]
+            | sort_by(.started_at)
+            | last // {}
+        ')
+        status=$(printf '%s' "$result" | jq -r '.status // "pending"')
+        conclusion=$(printf '%s' "$result" | jq -r '.conclusion // ""')
+        if [[ "$status" == "completed" && "$conclusion" == "success" ]]; then
+            printf 'Konflux build succeeded after %ss\n' "$((i * 30))"
+            return 0
+        fi
+        if [[ "$status" == "completed" && "$conclusion" != "success" ]]; then
+            fail "Konflux build completed with conclusion: $conclusion"
+        fi
+        printf 'Konflux build: status=%s, retrying in 30s (%s/40)\n' "$status" "$i"
+        sleep 30
+    done
+    fail "Konflux build did not complete within 20 minutes"
+}
+
+wait_for_konflux
+
+for attempt in $(seq 1 5); do
+    if docker pull "$image"; then
+        break
+    fi
+    [[ "$attempt" == "5" ]] && fail "failed to pull $image after 5 attempts"
+    sleep 15
+done
+
+manifest=$(docker buildx imagetools inspect "$image" --format '{{json .Manifest}}')
+digest=$(printf '%s' "$manifest" | jq -r '.digest // empty')
+[[ "$digest" == sha256:* ]] || fail "cannot resolve a sha256 digest for $image"
+digest_ref="${KONFLUX_IMAGE_REPOSITORY}@${digest}"
+
+docker pull "$digest_ref" >/dev/null
+revision=$(docker image inspect "$digest_ref" --format '{{ index .Config.Labels "git.commit" }}')
+[[ "$revision" == "$HEAD_SHA" ]] || fail "image source revision $revision does not match PR head $HEAD_SHA"
+
+KONFLUX_IMAGE_REF="$digest_ref" bash scripts/validate-build.sh image-existing
+
+{
+    echo "### Konflux PR image"
+    echo "- Source SHA: \`$HEAD_SHA\`"
+    echo "- Manifest digest: \`$digest\`"
+    echo "- Pull reference: \`$digest_ref\`"
+} >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+
+if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
+    {
+        echo "image-digest=$digest"
+        echo "source-sha=$HEAD_SHA"
+        echo "pull-reference=$digest_ref"
+    } >>"$GITHUB_OUTPUT"
+fi
