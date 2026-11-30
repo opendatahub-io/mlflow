@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Evaluate PR build validation outcomes and fail closed."""
 
 from __future__ import annotations

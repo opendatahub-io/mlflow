@@ -6,12 +6,12 @@ import json
 import re
 import shutil
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from _test_support import make_temp_dir
 from konflux_contract import ContractChecker
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -20,9 +20,7 @@ PIPELINE_PATH = Path(".tekton/mlflow-pull-request.yaml")
 
 class PipelineContractTest(unittest.TestCase):
     def make_pipeline_fixture(self, pipeline_text: str | None = None) -> Path:
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        root = Path(temporary.name)
+        root = make_temp_dir(self)
         (root / ".tekton").mkdir()
         (root / "mlflow/server/js").mkdir(parents=True)
         shutil.copytree(REPOSITORY_ROOT / "requirements", root / "requirements")
@@ -97,9 +95,7 @@ class PipelineContractTest(unittest.TestCase):
 
 class YarnContractTest(unittest.TestCase):
     def test_absolute_vendor_entry_fails_containment(self) -> None:
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        root = Path(temporary.name)
+        root = make_temp_dir(self)
         js = root / "mlflow/server/js"
         vendor = js / "vendor/design-system"
         (js / ".yarn/releases").mkdir(parents=True)

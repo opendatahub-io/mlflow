@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Decide whether the PR build validation workflow must run.
 
 The gate fails closed: validation runs unless every changed path is explicitly
