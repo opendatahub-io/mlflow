@@ -13,13 +13,13 @@ prefetch inputs, the package-manager locks and the final image.
 
 | Job | Command | What it proves |
 | --- | --- | --- |
-| `check-skip` | `scripts/konflux_skip_gate.py` | One fail-closed skip decision for the whole workflow; titles, labels and unknown changed paths cannot skip validation |
+| `check-skip` | `python3 scripts/konflux_skip_gate.py` | One fail-closed skip decision for the whole workflow; titles, labels and unknown changed paths cannot skip validation |
 | `static-contract` | unit tests plus `bash scripts/validate-build.sh static` | Tekton inputs, target-specific product values, Dockerfile stages/CMD, RPM lock coverage, checked-in Yarn inputs and workflow hardening still agree |
 | `python-hermetic-preflight` | `bash scripts/validate-build.sh python-hermetic` | Each pinned Python requirements file can be installed after a warm cache is populated and the venv is deleted; source wheels build offline |
 | `yarn-hermetic-preflight` | `bash scripts/validate-build.sh yarn-hermetic` | The checked-in Yarn 4 release, lockfile and vendored inputs install with immutable/offline/global-cache settings |
 | `image-validation` | `bash scripts/validate-build.sh image` | The real `Dockerfile.konflux` image builds for `linux/amd64`, contains the expected distributions/UI/entry points/policy/non-root user and serves `/health`, `/version` and the UI |
 | `konflux-image` | `scripts/validate-konflux-image.sh` | The published Konflux image is pulled by digest, its `git.commit` label matches the PR head, and the same contract/runtime checks run against that digest |
-| `summary` | `scripts/konflux_summary.py` | Fails if a validation job unexpectedly skips, fails or is cancelled, or if a skip uses an unreviewed reason |
+| `summary` | `python3 scripts/konflux_summary.py` | Fails if a validation job unexpectedly skips, fails or is cancelled, or if a skip uses an unreviewed reason |
 
 ## Contract checked by `static-contract`
 
