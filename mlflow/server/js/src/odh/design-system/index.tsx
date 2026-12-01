@@ -55,10 +55,22 @@ const DropdownMenuSubContent = forwardRef<
   return <DesignSystem.DropdownMenu.SubContent ref={ref} collisionPadding={collisionPadding} {...props} />;
 });
 
+// Matches "delete" as a whole word in a component id, e.g. `x.actions.delete` or `x.delete-button`
+const DELETE_ACTION_ID = /(^|[._-])delete([._-]|$)/;
+
+const DropdownMenuItem = forwardRef<
+  ElementRef<typeof DesignSystem.DropdownMenu.Item>,
+  ComponentPropsWithoutRef<typeof DesignSystem.DropdownMenu.Item>
+>(function DropdownMenuItem(props, ref) {
+  const isDanger = props.danger ?? DELETE_ACTION_ID.test(props.componentId);
+  return <DesignSystem.DropdownMenu.Item ref={ref} data-danger={isDanger || undefined} {...props} />;
+});
+
 export const DropdownMenu: typeof DesignSystem.DropdownMenu = {
   ...DesignSystem.DropdownMenu,
   Content: DropdownMenuContent,
   SubContent: DropdownMenuSubContent,
+  Item: DropdownMenuItem,
 };
 
 export const Modal: typeof DesignSystem.Modal = (props) => {
@@ -84,3 +96,27 @@ export const Modal: typeof DesignSystem.Modal = (props) => {
 export const PageWrapper: typeof DesignSystem.PageWrapper = (props) => (
   <DesignSystem.PageWrapper data-mlflow-ui="page-wrapper" {...props} />
 );
+
+// A PF typeahead menu is as wide as its input, so that is the default here. The design system's own
+// minimum width would make the menu wider than a narrow input, so it only applies when asked for.
+export const TypeaheadComboboxMenu = forwardRef<
+  ElementRef<typeof DesignSystem.TypeaheadComboboxMenu>,
+  ComponentPropsWithoutRef<typeof DesignSystem.TypeaheadComboboxMenu>
+>(function TypeaheadComboboxMenu({ matchTriggerWidth = true, minWidth, ...props }, ref) {
+  return (
+    <DesignSystem.TypeaheadComboboxMenu
+      ref={ref}
+      matchTriggerWidth={matchTriggerWidth}
+      minWidth={minWidth ?? (matchTriggerWidth ? 0 : undefined)}
+      data-match-trigger-width={matchTriggerWidth || undefined}
+      {...props}
+    />
+  );
+}) as typeof DesignSystem.TypeaheadComboboxMenu;
+
+export const Tag: typeof DesignSystem.Tag = forwardRef<
+  HTMLDivElement,
+  ComponentPropsWithoutRef<typeof DesignSystem.Tag>
+>(function Tag(props, ref) {
+  return <DesignSystem.Tag ref={ref} data-tag-color={props.color} {...props} />;
+});

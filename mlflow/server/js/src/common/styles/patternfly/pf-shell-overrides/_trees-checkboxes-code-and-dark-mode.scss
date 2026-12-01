@@ -3,6 +3,13 @@
 $mlflow-typeahead-toggle-icon-size: 0.8em;
 $mlflow-heading-padding-bottom-adjustment: 0.1em;
 $mlflow-form-status-icon-offset: 0.2em;
+$mlflow-tag-label-colors: (
+  'lime': 'green',
+  'lemon': 'yellow',
+  'indigo': 'blue',
+  'purple': 'purple',
+  'teal': 'teal',
+);
 
 .pf-shell-root {
   /* Trees */
@@ -64,7 +71,7 @@ $mlflow-form-status-icon-offset: 0.2em;
     .du-bois-dark-checkbox-inner,
     .du-bois-light-tree-checkbox-inner,
     .du-bois-dark-tree-checkbox-inner {
-      border-color: var(--pf-t--global--border--color--default) !important;
+      border-color: var(--pf-t--global--border--color--control--default) !important;
       border-radius: var(--pf-t--global--border--radius--tiny) !important;
       background-color: var(--pf-t--global--background--color--control--default) !important;
     }
@@ -83,6 +90,51 @@ $mlflow-form-status-icon-offset: 0.2em;
       .du-bois-dark-tree-checkbox-inner {
         border-color: var(--pf-t--global--color--brand--default) !important;
         background-color: var(--pf-t--global--color--brand--default) !important;
+      }
+    }
+
+    &.du-bois-light-checkbox-checked,
+    &.du-bois-dark-checkbox-checked,
+    &.du-bois-light-tree-checkbox-checked,
+    &.du-bois-dark-tree-checkbox-checked {
+      .du-bois-light-checkbox-inner,
+      .du-bois-dark-checkbox-inner,
+      .du-bois-light-tree-checkbox-inner,
+      .du-bois-dark-tree-checkbox-inner {
+        /* A lighter, centred tick in place of the heavy design-system one. The sizes are plain values
+           because PF has no tokens for a tick: its own checkbox is drawn by the browser. They fit the
+           13px box set in _forms-and-tables.scss. The tick starts at the box corner, a whole pixel, so it
+           snaps to the screen together with the box; the shift then centres the visible mark, which is
+           only two sides of the rotated shape. */
+        &::after {
+          top: 0 !important;
+          left: 0 !important;
+          transform: translate(3px, -0.25px) rotate(45deg) !important;
+          width: 4.5px !important;
+          height: 8px !important;
+          border-color: var(--pf-t--global--icon--color--on-brand--default) !important;
+          border-width: 0 var(--pf-t--global--border--width--regular) var(--pf-t--global--border--width--regular) 0 !important;
+        }
+      }
+    }
+
+    &.du-bois-light-checkbox-indeterminate,
+    &.du-bois-dark-checkbox-indeterminate,
+    &.du-bois-light-tree-checkbox-indeterminate,
+    &.du-bois-dark-tree-checkbox-indeterminate {
+      .du-bois-light-checkbox-inner,
+      .du-bois-dark-checkbox-inner,
+      .du-bois-light-tree-checkbox-inner,
+      .du-bois-dark-tree-checkbox-inner {
+        /* Centred with whole-pixel margins instead of the design system's half-pixel offsets, which put
+           the dash a device pixel off centre. 7px leaves an equal 2px on each side of the 13px box. */
+        &::after {
+          inset: 0 !important;
+          width: 7px !important;
+          margin: auto !important;
+          transform: none !important;
+          background-color: var(--pf-t--global--icon--color--on-brand--default) !important;
+        }
       }
     }
   }
@@ -142,6 +194,7 @@ $mlflow-form-status-icon-offset: 0.2em;
   .du-bois-dark-selectv2 span[role='img'],
   .du-bois-light-selectv2 span[role='img'],
   [data-component-type='tag'][role='status'][aria-haspopup='menu'] > div > div > span[role='img'],
+  [data-component-type='tag'][role='status'][aria-haspopup='menu'] > div > div > div > span[role='img'],
   .du-bois-dark-btn[aria-haspopup='dialog'] > span > span.anticon-btn-end-icon > span[role='img'],
   .du-bois-light-btn[aria-haspopup='dialog'] > span > span.anticon-btn-end-icon > span[role='img'],
   .du-bois-light-btn[aria-haspopup='menu'] > span > span.anticon-btn-end-icon > span[role='img'],
@@ -358,12 +411,47 @@ $mlflow-form-status-icon-offset: 0.2em;
     }
   }
 
-  /* Restore list indentation stripped by PF base reset */
-  div:has(> .du-bois-light-typography) > ol,
-  div:has(> .du-bois-light-typography) > ul,
-  div:has(> .du-bois-dark-typography) > ol,
-  div:has(> .du-bois-dark-typography) > ul {
+  /* Coloured tags — PF filled labels */
+  @each $tag-color, $label-color in $mlflow-tag-label-colors {
+    [data-component-type='tag'][data-tag-color='#{$tag-color}'] {
+      border-color: var(--pf-t--global--border--color--high-contrast) !important;
+      background-color: var(--pf-t--global--color--nonstatus--#{$label-color}--default) !important;
+
+      &,
+      * {
+        color: var(--pf-t--global--text--color--nonstatus--on-#{$label-color}--default) !important;
+      }
+    }
+  }
+
+  /* Negative results (No, Fail, Error) — PF danger status label */
+  [data-component-type='tag'][data-tag-color='coral'] {
+    border-color: var(--pf-t--global--border--color--high-contrast) !important;
+    background-color: var(--pf-t--global--color--status--danger--default) !important;
+
+    &,
+    * {
+      color: var(--pf-t--global--text--color--status--on-danger--default) !important;
+    }
+
+    /* These coral tags are not failures, so they get the plain PF red label */
+    &[data-component-id='mlflow.experiment.evaluations.human-judge-tag'],
+    &[data-component-id='mlflow.mcp_registry.detail.env_var_secret'],
+    &[data-component-id='mlflow.mcp_registry.detail.header_secret'] {
+      background-color: var(--pf-t--global--color--nonstatus--red--default) !important;
+
+      &,
+      * {
+        color: var(--pf-t--global--text--color--nonstatus--on-red--default) !important;
+      }
+    }
+  }
+
+  /* Restore the list markers, indentation and spacing stripped by PF base reset */
+  :is(ol, ul):is(:not([class]), .css-0) {
     padding-inline-start: 2em;
+    margin-block: revert;
+    list-style: revert;
   }
 
   div:has(> button[data-component-id='shared.model-trace-explorer.chat-message-see-more']),

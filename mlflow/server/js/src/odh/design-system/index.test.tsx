@@ -8,9 +8,19 @@ import { t_global_background_color_primary_default } from '@patternfly/react-tok
 import { IntlProvider } from 'react-intl';
 
 import { PATTERN_FLY_TOKEN_TRANSLATION } from '../../common/styles/patternfly/patternflyTokenTranslation';
-import { ApplyDesignSystemContextOverrides, Drawer, DropdownMenu, Modal, PageWrapper } from '.';
+import {
+  ApplyDesignSystemContextOverrides,
+  Drawer,
+  DropdownMenu,
+  Modal,
+  PageWrapper,
+  Tag,
+  TypeaheadComboboxMenu,
+} from '.';
 
 const mockDropdownMenuContent = jest.fn((_props: { collisionPadding?: unknown }) => null);
+const mockDropdownMenuItem = jest.fn((_props: Record<string, unknown>) => null);
+const mockTypeaheadComboboxMenu = jest.fn((_props: Record<string, unknown>) => null);
 // eslint-disable-next-line @databricks/no-restricted-jest-mock-modules -- see above; not a provider workaround
 jest.mock('@databricks/design-system', () => {
   const actual = jest.requireActual<typeof import('@databricks/design-system')>('@databricks/design-system');
@@ -19,7 +29,9 @@ jest.mock('@databricks/design-system', () => {
     DropdownMenu: {
       ...actual.DropdownMenu,
       Content: (props: { collisionPadding?: unknown }) => mockDropdownMenuContent(props),
+      Item: (props: Record<string, unknown>) => mockDropdownMenuItem(props),
     },
+    TypeaheadComboboxMenu: (props: Record<string, unknown>) => mockTypeaheadComboboxMenu(props),
   };
 });
 
@@ -107,12 +119,73 @@ describe('design-system wrapper', () => {
     expect(mockDropdownMenuContent.mock.calls.map(([props]) => props.collisionPadding)).toEqual([16, 4]);
   });
 
+  it('marks delete menu items as destructive unless the caller decides otherwise', () => {
+    render(
+      <>
+        <DropdownMenu.Item componentId="test.actions.delete" />
+        <DropdownMenu.Item componentId="test.assessment-delete-button" />
+        <DropdownMenu.Item componentId="test.restore-deleted" />
+        <DropdownMenu.Item componentId="test.actions.delete" danger={false} />
+        <DropdownMenu.Item componentId="test.actions.archive" danger />
+      </>,
+    );
+
+    expect(mockDropdownMenuItem.mock.calls.map(([props]) => props['data-danger'])).toEqual([
+      true,
+      true,
+      undefined,
+      undefined,
+      true,
+    ]);
+  });
+
+  it('sizes typeahead menus to their input unless the caller opts out', () => {
+    const comboboxState = {} as ComponentProps<typeof TypeaheadComboboxMenu>['comboboxState'];
+    render(
+      <>
+        <TypeaheadComboboxMenu comboboxState={comboboxState}>{null}</TypeaheadComboboxMenu>
+        <TypeaheadComboboxMenu comboboxState={comboboxState} minWidth={320}>
+          {null}
+        </TypeaheadComboboxMenu>
+        <TypeaheadComboboxMenu comboboxState={comboboxState} matchTriggerWidth={false}>
+          {null}
+        </TypeaheadComboboxMenu>
+      </>,
+    );
+
+    expect(
+      mockTypeaheadComboboxMenu.mock.calls.map(([props]) => [
+        props['matchTriggerWidth'],
+        props['minWidth'],
+        props['data-match-trigger-width'],
+      ]),
+    ).toEqual([
+      [true, 0, true],
+      [true, 320, true],
+      [false, undefined, undefined],
+    ]);
+  });
+
   it('marks page wrappers for the Glass styles', () => {
     render(<PageWrapper className="page">Content</PageWrapper>);
 
     const wrapper = screen.getByText('Content');
     expect(wrapper).toHaveAttribute('data-mlflow-ui', 'page-wrapper');
     expect(wrapper).toHaveClass('page');
+  });
+
+  it('exposes the tag colour so the PatternFly label styles can match it', () => {
+    renderWithPatternFlyTheme(
+      <>
+        <Tag componentId="test.tag.lime" color="lime">
+          Yes
+        </Tag>
+        <Tag componentId="test.tag.plain">66</Tag>
+      </>,
+    );
+
+    expect(screen.getAllByRole('status')[0]).toHaveAttribute('data-tag-color', 'lime');
+    expect(screen.getAllByRole('status')[1]).not.toHaveAttribute('data-tag-color');
   });
 
   describe('modal footer', () => {

@@ -3,6 +3,24 @@
 $mlflow-table-header-sort-icon-size: 0.625em;
 $mlflow-table-header-sort-icon-baseline-offset: 0.05em;
 
+@mixin pf-link {
+  color: var(--pf-t--global--text--color--link--default);
+  text-decoration-line: var(--pf-t--global--text-decoration--link--line--default);
+  text-decoration-style: var(--pf-t--global--text-decoration--link--style--default);
+  text-decoration-color: var(--pf-t--global--text-decoration--color--default);
+  text-underline-offset: max(var(--pf-t--global--text-decoration--offset--default), 0.28em);
+  transition: ease text-underline-offset 0.3s;
+
+  &:hover,
+  &:focus {
+    color: var(--pf-t--global--text--color--link--hover);
+    text-decoration-line: var(--pf-t--global--text-decoration--link--line--hover);
+    text-decoration-style: var(--pf-t--global--text-decoration--link--style--hover);
+    text-decoration-color: var(--pf-t--global--text-decoration--color--hover);
+    text-underline-offset: max(var(--pf-t--global--text-decoration--offset--hover), 0.33em);
+  }
+}
+
 .pf-shell-root {
   /* Federated mode styles - strip main element chrome */
   &.mlflow-federated,
@@ -18,13 +36,15 @@ $mlflow-table-header-sort-icon-baseline-offset: 0.05em;
   }
 
   a:not([class]) {
-    color: var(--pf-t--global--text--color--link--default);
-    text-decoration: underline;
+    @include pf-link;
   }
 
   a[data-component-type='typography_link'] {
-    color: var(--pf-t--global--text--color--link--default);
-    text-decoration: underline;
+    @include pf-link;
+  }
+
+  .ag-cell a[href] {
+    @include pf-link;
   }
 
   header > div > a {
@@ -136,11 +156,7 @@ $mlflow-table-header-sort-icon-baseline-offset: 0.05em;
         }
 
         span > a {
-          color: var(--pf-t--global--text--color--link--default);
-          text-decoration: underline;
-          &:hover {
-            color: var(--pf-t--global--text--color--link--hover);
-          }
+          @include pf-link;
         }
       }
 
@@ -826,6 +842,18 @@ $mlflow-table-header-sort-icon-baseline-offset: 0.05em;
     > div:nth-child(2) {
       width: 100%;
     }
+  }
+
+  div:has(
+    > button[data-component-id='mlflow.experiment.metadata_editor.expand_button'],
+    > button[data-component-id='mlflow.experiment.metadata_editor.collapse_button']
+  ) {
+    background: transparent !important;
+  }
+
+  /* A PF table marks the sorted column in its header only; drop the tint on that column's cells */
+  .ag-cell.is-ordered-by {
+    background-color: transparent !important;
   }
 
   /* Align the "Add tag" button with the inputs */
