@@ -333,6 +333,12 @@
     border-radius: var(--pf-t--global--border--radius--action--plain--default) !important;
   }
 
+  /* A button icon sits on a text baseline inside its box, which drops it below centre with the PF line height */
+  button > span[role='img'] {
+    display: inline-flex;
+    align-items: center;
+  }
+
   button.du-bois-dark-btn.du-bois-dark-btn-icon-only:enabled:hover,
   button.du-bois-dark-btn.du-bois-dark-btn-icon-only:enabled:is([aria-expanded='true']),
   button.du-bois-dark-btn.du-bois-dark-btn-icon-only:enabled:is(.du-bois-dark-dropdown-open),
@@ -751,11 +757,24 @@
 
       > div:last-child {
         display: block;
+        /* Keeps block-level content (an icon-only tag) centred now that the tag's own flex centring is gone */
+        align-content: center;
         min-width: 0;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
+
+        /* Firefox rounds this font's ascent up a pixel, and centring leaves half of that under the text */
+        @supports (-moz-appearance: none) {
+          position: relative;
+          top: -0.5px;
+        }
       }
+    }
+
+    /* The design system's `text-top` rides high with the PF font; this centres the icon on the text */
+    span[role='img'] {
+      vertical-align: -0.125em;
     }
   }
 

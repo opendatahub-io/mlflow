@@ -27,6 +27,7 @@ import {
   t_global_color_status_danger_hover,
   t_global_border_color_status_success_default,
   t_global_text_color_placeholder,
+  t_global_background_color_action_plain_hover,
 } from '@patternfly/react-tokens';
 import pfTokens from 'mod-arch-kubeflow/dist/style/pf-tokens-SSOT.json';
 
@@ -48,7 +49,7 @@ export const colorList = {
   actionDefaultIconPress: pfTokens.components.button[c_button_m_primary_m_clicked_Color.name],
 
   actionIconBackgroundDefault: pfTokens.components.button[c_button_m_primary_BackgroundColor.name],
-  actionIconBackgroundHover: pfTokens.components.button[c_button_m_primary_hover_BackgroundColor.name],
+  actionIconBackgroundHover: t_global_background_color_action_plain_hover.var,
   actionIconBackgroundPress: pfTokens.components.button[c_button_m_primary_m_clicked_BackgroundColor.name],
   actionIconIconDefault: c_content_Color.var,
   actionIconIconHover: pfTokens.components.button[c_button_m_primary_hover_Color.name],
