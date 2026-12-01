@@ -38,6 +38,10 @@
     --ag-header-background-color: transparent;
   }
 
+  .ag-grid-sticky + div:not(:last-child) {
+    background-color: transparent !important;
+  }
+
   div:has(> button[data-component-id='mlflow.experiment_page.table_resizer.collapse']) {
     background-color: var(--pf-t--global--background--color--floating--default) !important;
   }
