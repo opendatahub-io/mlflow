@@ -13,18 +13,28 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
 from mlflow.exceptions import MlflowException
 from mlflow.genai.skill_content.digest import compute_tree_digest
 from mlflow.genai.skill_content.skill_md import SKILL_MANIFEST_FILE
+from mlflow.store.workspace.abstract_store import WorkspaceNameValidator
+from mlflow.utils.validation import (
+    _validate_organization_name,
+    _validate_skill_name,
+    _validate_skill_version,
+)
 
 _logger = logging.getLogger(__name__)
 
 MARKER_SCHEMA_VERSION = 1
 _LINE_PREFIX = b"<!-- mlflow-skill: "
 _LINE_SUFFIX = b" -->"
+_DIGEST_PATTERN = re.compile(r"[0-9a-f]{64}")
+# Assumption : A marker is one flat JSON object
+_FLAT_JSON_OBJECT = re.compile(rb"\{[^\[\]{}]*\}")
 
 
 @dataclass(frozen=True)
@@ -90,20 +100,22 @@ def _split_marker(data: bytes) -> tuple[bytes, SkillMarker | None]:
         and line.endswith(_LINE_SUFFIX)
     ):
         return data, None
+    payload = line[len(_LINE_PREFIX) : -len(_LINE_SUFFIX)]
+    if not _FLAT_JSON_OBJECT.fullmatch(payload):
+        return data, None
     try:
-        fields = json.loads(line[len(_LINE_PREFIX) : -len(_LINE_SUFFIX)])
+        fields = json.loads(payload)
     except ValueError:
         return data, None
     match fields:
         case {
-            "schema_version": schema_version,
+            "schema_version": int(schema_version),
             "workspace": str(workspace),
             "organization": str(organization),
             "name": str(name),
             "version": int(version),
             "digest": str(digest),
-        } if schema_version == MARKER_SCHEMA_VERSION and not isinstance(version, bool):
-            # Drop the blank line that opens the suffix as well.
+        } if schema_version == MARKER_SCHEMA_VERSION and not isinstance(schema_version, bool):
             marker = SkillMarker(
                 workspace=workspace,
                 organization=organization,
@@ -111,5 +123,17 @@ def _split_marker(data: bytes) -> tuple[bytes, SkillMarker | None]:
                 version=version,
                 digest=digest,
             )
-            return head[:-1], marker
+            if _has_valid_fields(marker):
+                return head[:-1], marker
     return data, None
+
+
+def _has_valid_fields(marker: SkillMarker) -> bool:
+    try:
+        WorkspaceNameValidator.validate(marker.workspace)
+        _validate_organization_name(marker.organization)
+        _validate_skill_name(marker.name)
+        _validate_skill_version(marker.version)
+    except MlflowException:
+        return False
+    return _DIGEST_PATTERN.fullmatch(marker.digest) is not None
