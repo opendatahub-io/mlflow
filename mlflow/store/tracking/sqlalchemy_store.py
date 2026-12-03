@@ -13,6 +13,7 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from functools import lru_cache, reduce
+from itertools import groupby
 from pathlib import PurePath
 from typing import Any, Iterable, Literal, TypedDict, TypeVar
 from urllib.parse import urlparse
@@ -292,8 +293,11 @@ from mlflow.utils.issue_utils import (
     validate_issue_search,
 )
 from mlflow.utils.mlflow_tags import (
+    LINKED_SKILL_TRACE_TAGS,
     MLFLOW_ARTIFACT_LOCATION,
     MLFLOW_DATASET_CONTEXT,
+    MLFLOW_LINKED_SKILLS,
+    MLFLOW_LINKED_SKILLS_TOTAL,
     MLFLOW_LOGGED_MODELS,
     MLFLOW_RUN_NAME,
     MLFLOW_USER,
@@ -336,6 +340,7 @@ from mlflow.utils.validation import (
     _validate_trace_archival_location,
     _validate_trace_archival_retention_string,
     _validate_trace_tag,
+    _validate_writable_trace_tag_key,
 )
 from mlflow.utils.workspace_context import get_request_workspace
 from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME
@@ -4027,7 +4032,7 @@ class SqlAlchemyStore(
             tags = [
                 SqlTraceTag(request_id=trace_id, key=k, value=v)
                 for k, v in trace_info.tags.items()
-                if k != TraceTagKey.TRACE_NAME
+                if k != TraceTagKey.TRACE_NAME and k not in LINKED_SKILL_TRACE_TAGS
             ] + [self._get_trace_artifact_location_tag(experiment, trace_id)]
             sql_trace_info.tags = tags
 
@@ -4900,6 +4905,7 @@ class SqlAlchemyStore(
             trace_id: The ID of the trace.
             key: The string key of the tag.
         """
+        _validate_writable_trace_tag_key(key)
         with self.ManagedSessionMaker(read_only=False) as session:
             self._validate_trace_accessible(session, trace_id)
             if key == TraceTagKey.TRACE_NAME:
@@ -6653,25 +6659,21 @@ class SqlAlchemyStore(
         info doesn't exist, it should raise an exception.
         """
         with self.ManagedSessionMaker() as session:
-            sql_trace_info = (
+            trace_row = (
                 self
                 ._trace_query(session)
-                .options(
-                    selectinload(SqlTraceInfo.tags),
-                    selectinload(SqlTraceInfo.request_metadata),
-                    selectinload(SqlTraceInfo.assessments),
-                )
+                .with_entities(*_TRACE_INFO_COLUMNS)
                 .filter(SqlTraceInfo.request_id == trace_id)
                 .one_or_none()
             )
 
-            if sql_trace_info is None:
+            if trace_row is None:
                 raise MlflowException(
                     message=f"Trace with ID {trace_id} is not found.",
                     error_code=RESOURCE_DOES_NOT_EXIST,
                 )
 
-            trace_info = sql_trace_info.to_mlflow_entity()
+            trace_info = _build_trace_infos_from_rows(session, [trace_row])[0]
             span_snapshots = []
             traces_with_cleared_payloads: set[str] = set()
             if (
@@ -6714,8 +6716,7 @@ class SqlAlchemyStore(
         session,
         trace_ids: list[str],
         experiment_ids: list[str] | None,
-        query_options=(),
-    ) -> list[SqlTraceInfo]:
+    ) -> list[TraceInfo]:
         """
         Run the batch trace-info query, chunking both ``trace_ids`` and the
         optional ``experiment_ids`` scope to stay under SQLite's bound-parameter cap.
@@ -6732,7 +6733,7 @@ class SqlAlchemyStore(
                 for i in range(0, len(parsed_ids), self._TRACE_BATCH_QUERY_ID_CHUNK_SIZE)
             ]
 
-        sql_trace_infos: list[SqlTraceInfo] = []
+        trace_rows = []
         for trace_id_start in range(
             0, len(unique_trace_ids), self._TRACE_BATCH_QUERY_ID_CHUNK_SIZE
         ):
@@ -6743,11 +6744,11 @@ class SqlAlchemyStore(
                 filters = [SqlTraceInfo.request_id.in_(trace_id_chunk)]
                 if experiment_id_chunk is not None:
                     filters.append(SqlTraceInfo.experiment_id.in_(experiment_id_chunk))
-                query = self._trace_query(session).options(*query_options).filter(*filters)
-                sql_trace_infos.extend(query.all())
+                query = self._trace_query(session).with_entities(*_TRACE_INFO_COLUMNS)
+                trace_rows.extend(query.filter(*filters).all())
 
-        sql_trace_infos.sort(key=lambda sti: trace_id_order[sti.request_id])
-        return sql_trace_infos
+        trace_rows.sort(key=lambda row: trace_id_order[row.request_id])
+        return _build_trace_infos_from_rows(session, trace_rows)
 
     def batch_get_traces(
         self,
@@ -6772,17 +6773,7 @@ class SqlAlchemyStore(
         with self.ManagedSessionMaker() as session:
             # Load trace metadata first; DB-backed span rows are fetched separately only for traces
             # that still read from the tracking store.
-            sql_trace_infos = self._query_trace_infos_in_batches(
-                session,
-                trace_ids,
-                experiment_ids,
-                query_options=[
-                    selectinload(SqlTraceInfo.tags),
-                    selectinload(SqlTraceInfo.request_metadata),
-                    selectinload(SqlTraceInfo.assessments),
-                ],
-            )
-            trace_infos = [sql_trace_info.to_mlflow_entity() for sql_trace_info in sql_trace_infos]
+            trace_infos = self._query_trace_infos_in_batches(session, trace_ids, experiment_ids)
             tracking_store_trace_ids = [
                 trace_info.trace_id
                 for trace_info in trace_infos
@@ -6849,9 +6840,7 @@ class SqlAlchemyStore(
             return []
 
         with self.ManagedSessionMaker() as session:
-            sql_trace_infos = self._query_trace_infos_in_batches(session, trace_ids, experiment_ids)
-
-            return [sql_trace_info.to_mlflow_entity() for sql_trace_info in sql_trace_infos]
+            return self._query_trace_infos_in_batches(session, trace_ids, experiment_ids)
 
     def _get_trace_ids_outside_tracking_store(
         self, session: Session, trace_ids: Iterable[str]
@@ -8685,7 +8674,9 @@ class SqlAlchemyStore(
             )
 
             trace_info.tags = [
-                SqlTraceTag(key=k, value=v) for k, v in tags.items() if k != TraceTagKey.TRACE_NAME
+                SqlTraceTag(key=k, value=v)
+                for k, v in tags.items()
+                if k != TraceTagKey.TRACE_NAME and k not in LINKED_SKILL_TRACE_TAGS
             ]
             trace_info.tags.append(self._get_trace_artifact_location_tag(experiment, request_id))
 
@@ -8762,7 +8753,8 @@ class SqlAlchemyStore(
             for k, v in sorted(request_metadata.items()):
                 session.merge(SqlTraceMetadata(request_id=request_id, key=k, value=v))
             for k, v in tags.items():
-                session.merge(SqlTraceTag(request_id=request_id, key=k, value=v))
+                if k not in LINKED_SKILL_TRACE_TAGS:
+                    session.merge(SqlTraceTag(request_id=request_id, key=k, value=v))
             return TraceInfoV2.from_v3(sql_trace_info.to_mlflow_entity())
 
     def add_dataset_to_experiments(
@@ -10944,6 +10936,73 @@ _TRACE_INFO_COLUMNS = tuple(SqlTraceInfo.__table__.columns)
 _TRACE_CHILD_QUERY_BATCH_SIZE = 500
 
 
+_MAX_LINKED_SKILLS = 20
+_MAX_LINKED_SKILLS_JSON_CHARS = 3800
+
+
+def _get_linked_skill_tags(session: Session, trace_ids: list[str]) -> dict[str, dict[str, str]]:
+    # Only inspect links for the caller's already-scoped page of traces. Count each
+    # concrete identity once, even when many spans observed it in different roles.
+    link = SqlSpanSkillLink
+    versions = (
+        select(
+            link.trace_id,
+            link.skill_workspace,
+            link.skill_organization,
+            link.skill_name,
+            link.skill_version,
+        )
+        .where(link.trace_id.in_(trace_ids))
+        .distinct()
+        .subquery()
+    )
+    cols = versions.c
+    ranked = select(
+        versions,
+        func.count().over(partition_by=cols.trace_id).label("total"),
+        func
+        .row_number()
+        .over(
+            partition_by=cols.trace_id,
+            order_by=(
+                cols.skill_workspace,
+                cols.skill_organization,
+                cols.skill_name,
+                cols.skill_version,
+            ),
+        )
+        .label("position"),
+    ).subquery()
+    rows = session.execute(
+        select(ranked)
+        .where(ranked.c.position <= _MAX_LINKED_SKILLS)
+        .order_by(ranked.c.trace_id, ranked.c.position)
+    )
+    tags = {}
+    for (trace_id, total), skills in groupby(rows, key=lambda row: (row.trace_id, row.total)):
+        entries = []
+        size = 1  # Opening bracket. Each entry also needs a comma or the closing bracket.
+        for skill in skills:
+            entry = json.dumps(
+                {
+                    "workspace": skill.skill_workspace,
+                    "organization": skill.skill_organization,
+                    "name": skill.skill_name,
+                    "version": skill.skill_version,
+                },
+                separators=(",", ":"),
+            )
+            size += len(entry) + 1
+            if size > _MAX_LINKED_SKILLS_JSON_CHARS:
+                break
+            entries.append(entry)
+        tags[trace_id] = {
+            MLFLOW_LINKED_SKILLS: "[" + ",".join(entries) + "]",
+            MLFLOW_LINKED_SKILLS_TOTAL: str(total),
+        }
+    return tags
+
+
 def _build_trace_infos_from_rows(session, trace_rows):
     if not trace_rows:
         return []
@@ -10953,12 +11012,13 @@ def _build_trace_infos_from_rows(session, trace_rows):
     metadata_by_trace = defaultdict(dict)
     assessments_by_trace = defaultdict(list)
     for trace_id_batch in chunk_list(trace_ids, _TRACE_CHILD_QUERY_BATCH_SIZE):
+        tags_by_trace.update(_get_linked_skill_tags(session, trace_id_batch))
         for trace_id, key, value in session.execute(
             select(SqlTraceTag.request_id, SqlTraceTag.key, SqlTraceTag.value).where(
                 SqlTraceTag.request_id.in_(trace_id_batch)
             )
         ):
-            if key != TraceTagKey.TRACE_NAME:
+            if key != TraceTagKey.TRACE_NAME and key not in LINKED_SKILL_TRACE_TAGS:
                 tags_by_trace[trace_id][key] = value
 
         for trace_id, key, value in session.execute(
