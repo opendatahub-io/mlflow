@@ -6,14 +6,16 @@ and the difference decides who may delete the bytes:
 
 - **Owned upload.** A standalone registration uploads content to a path the server generates,
   ``skills/[@<organization>/]<name>/<token>``, and records it with no ``subpath``. That path
-  belongs to exactly one version and is reclaimed when the version is hard-deleted.
+  identifies the owner. A plugin can also reference it, so reclamation waits for the last
+  stored reference.
 - **Referenced package tree.** A member imported from an MLflow-stored agent plugin records the
   plugin version's tree, ``agent-plugins/[@<organization>/]<name>/<token>``, plus a ``subpath``.
   The Skill version only points into that tree. The tree belongs to the plugin version, may be
-  shared by several members, and is never reclaimed by deleting a Skill.
+  shared by several members, and is reclaimed after the last stored reference only if the
+  registry recorded the upload.
 
-Ownership is decided from the recorded fields alone, and only the exact shape the upload flow
-writes counts as owned, so a row can never cause anything else to be deleted.
+Standalone Skill uploads use their recorded identity and token. Package paths additionally
+require an ownership record because an import can reference an externally owned tree.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from __future__ import annotations
 import re
 import uuid
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from mlflow.entities.skill_source import SkillSourceType
 from mlflow.exceptions import MlflowException
@@ -127,6 +130,59 @@ def to_artifact_uri(artifact_path: str) -> str:
     return f"{MLFLOW_ARTIFACTS_URI_PREFIX}{artifact_path}"
 
 
+def new_agent_plugin_upload_path(name: str, organization: str = "") -> str:
+    _validate_agent_plugin_name(name)
+    _validate_organization_name(organization)
+    return f"{_identity_prefix(AGENT_PLUGIN_UPLOAD_ROOT, name, organization)}/{uuid.uuid4().hex}"
+
+
+def registry_upload_root(
+    source_type: str | None, source: str | None, subpath: str | None = None
+) -> str | None:
+    """Identify the upload containing the directory selected by a stored source and subpath."""
+    if (
+        source_type != SkillSourceType.MLFLOW.value
+        or not source
+        or not source.startswith(MLFLOW_ARTIFACTS_URI_PREFIX)
+    ):
+        return None
+    try:
+        prefix = normalize_subpath(subpath)
+    except MlflowException:
+        # Older rows may have an invalid subpath. Still retain a tree named by the source itself.
+        prefix = None
+    try:
+        uri = urlsplit(f"{source.rstrip('/')}/{prefix}" if prefix else source)
+        if uri.netloc or uri.query or uri.fragment:
+            return None
+        parts = _decode(uri.path).strip("/").split("/")
+    except ValueError:
+        return None
+    if len(parts) < 3 or (root := parts.pop(0)) not in (
+        AGENT_PLUGIN_UPLOAD_ROOT,
+        SKILL_UPLOAD_ROOT,
+    ):
+        return None
+    if parts[0].startswith("@"):
+        organization = parts.pop(0)[1:]
+        if not organization:
+            return None
+    else:
+        organization = ""
+    if len(parts) < 2 or not _TOKEN_PATTERN.fullmatch(parts[1]):
+        return None
+    name, token = parts[:2]
+    try:
+        if root == SKILL_UPLOAD_ROOT:
+            _validate_skill_name(name)
+        else:
+            _validate_agent_plugin_name(name)
+        _validate_organization_name(organization)
+    except MlflowException:
+        return None
+    return f"{_identity_prefix(root, name, organization)}/{token}"
+
+
 def artifact_path_from_uri(source: str) -> str | None:
     """The path inside MLflow artifact storage named by ``source``, or ``None`` if it is not one."""
     if not isinstance(source, str) or not source.startswith(MLFLOW_ARTIFACTS_URI_PREFIX):
@@ -165,8 +221,8 @@ def validate_referenced_mlflow_source(source: str | None, subpath: str | None) -
     """
     Validate a Skill reference into an MLflow-stored agent plugin package tree.
 
-    The returned source and subpath are canonical values for persistence. The package tree is
-    owned by the plugin version and is therefore never returned by ``owned_skill_upload_path``.
+    The returned source and subpath are canonical values for persistence. Shared package
+    ownership is tracked separately from standalone Skill uploads.
     """
     if (path := artifact_path_from_uri(source)) is None:
         raise MlflowException.invalid_parameter_value(
