@@ -567,7 +567,11 @@ class SqlAlchemySkillRegistryMixin:
         workspace = plugin.workspace
         if prepared.source is not None:
             check_package_reference(
-                session, workspace, prepared.source.source_type.value, prepared.source.source
+                session,
+                workspace,
+                prepared.source.source_type.value,
+                prepared.source.source,
+                prepared.source.subpath,
             )
         name = plugin.name
         organization = plugin.organization
@@ -1522,7 +1526,11 @@ class SqlAlchemySkillRegistryMixin:
             roots = {
                 path
                 for version in versions
-                if (path := registry_upload_root(version.source_type, version.source))
+                if (
+                    path := registry_upload_root(
+                        version.source_type, version.source, version.subpath
+                    )
+                )
             }
             uploads = []
             for path in sorted(roots):
@@ -1734,7 +1742,7 @@ class SqlAlchemySkillRegistryMixin:
             expected_parent_exists=expected_parent_exists,
         )
         now = get_current_time_millis()
-        check_package_reference(session, skill.workspace, source_type, source)
+        check_package_reference(session, skill.workspace, source_type, source, subpath)
         skill_version = SqlSkillVersion(
             workspace=skill.workspace,
             organization=organization,
