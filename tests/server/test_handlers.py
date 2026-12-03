@@ -317,7 +317,11 @@ from mlflow.telemetry.schemas import Record, Status
 from mlflow.tracing.analysis import TraceFilterCorrelationResult
 from mlflow.tracing.constant import SpansLocation, TraceTagKey
 from mlflow.tracing.utils import build_otel_context
-from mlflow.utils.mlflow_tags import MLFLOW_ARTIFACT_LOCATION, MLFLOW_CUSTOM_VIEW_TAG_PREFIX
+from mlflow.utils.mlflow_tags import (
+    LINKED_SKILL_TRACE_TAGS,
+    MLFLOW_ARTIFACT_LOCATION,
+    MLFLOW_CUSTOM_VIEW_TAG_PREFIX,
+)
 from mlflow.utils.proto_json_utils import message_to_json
 from mlflow.utils.rest_utils import MlflowHostCreds
 from mlflow.utils.server_info import (
@@ -5593,6 +5597,7 @@ def test_delete_trace_tag_v3_handler(mock_get_request_message, mock_tracking_sto
 @pytest.mark.parametrize(
     "tag_key",
     [
+        *LINKED_SKILL_TRACE_TAGS,
         MLFLOW_ARTIFACT_LOCATION,
         TraceTagKey.SPANS_LOCATION,
         TraceTagKey.ARCHIVE_LOCATION,
@@ -5618,6 +5623,7 @@ def test_delete_trace_tag_v2_handler_rejects_immutable_tags(
 @pytest.mark.parametrize(
     "tag_key",
     [
+        *LINKED_SKILL_TRACE_TAGS,
         MLFLOW_ARTIFACT_LOCATION,
         TraceTagKey.SPANS_LOCATION,
         TraceTagKey.ARCHIVE_LOCATION,
@@ -5723,6 +5729,7 @@ def test_set_trace_tag_v3_handler(mock_get_request_message, mock_tracking_store)
 @pytest.mark.parametrize(
     "tag_key",
     [
+        *LINKED_SKILL_TRACE_TAGS,
         MLFLOW_ARTIFACT_LOCATION,
         TraceTagKey.SPANS_LOCATION,
         TraceTagKey.ARCHIVE_LOCATION,
@@ -5747,6 +5754,7 @@ def test_set_trace_tag_v2_handler_rejects_immutable_tags(
 @pytest.mark.parametrize(
     "tag_key",
     [
+        *LINKED_SKILL_TRACE_TAGS,
         MLFLOW_ARTIFACT_LOCATION,
         TraceTagKey.SPANS_LOCATION,
         TraceTagKey.ARCHIVE_LOCATION,
@@ -5795,9 +5803,7 @@ def test_deprecated_end_trace_v2_handler_drops_immutable_tags(
     assert mock_tracking_store.deprecated_end_trace_v2.call_args.kwargs["tags"] == {"user_tag": "v"}
 
 
-def test_start_trace_v3_handler_drops_read_only_fields(
-    mock_get_request_message, mock_tracking_store
-):
+def test_start_trace_v3_handler_drops_immutable_tags(mock_get_request_message, mock_tracking_store):
     trace_info = TraceInfo(
         trace_id="tr-123",
         trace_location=EntityTraceLocation.from_experiment_id("0"),
@@ -5808,14 +5814,12 @@ def test_start_trace_v3_handler_drops_read_only_fields(
             TraceTagKey.SPANS_LOCATION: "archive_repo",
             TraceTagKey.ARCHIVE_LOCATION: "file:///tmp/archive",
             TraceTagKey.ARCHIVAL_FAILURE: "failed",
+            **dict.fromkeys(LINKED_SKILL_TRACE_TAGS, "client-supplied"),
             "user_tag": "v",
         },
     )
     mock_get_request_message.return_value = StartTraceV3(
         trace=ProtoTrace(trace_info=trace_info.to_proto())
-    )
-    mock_get_request_message.return_value.trace.trace_info.linked_skills.add(
-        workspace="other", name="review", version=1
     )
     mock_tracking_store.start_trace.side_effect = lambda trace_info: trace_info
 
@@ -5823,7 +5827,6 @@ def test_start_trace_v3_handler_drops_read_only_fields(
 
     assert response.status_code == 200
     assert mock_tracking_store.start_trace.call_args.args[0].tags == {"user_tag": "v"}
-    assert mock_tracking_store.start_trace.call_args.args[0].linked_skills == []
 
 
 def test_deprecated_start_trace_v2_handler_drops_immutable_tags(
