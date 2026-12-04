@@ -11145,12 +11145,17 @@ def _get_filter_clauses_for_search_traces(filter_string, session, dialect, scope
     span_filters = []
     run_id_filter = None
     span_start_time_lower_bound_ms = None
+    skill_identities = []
 
     for clause in _parse_trace_filter(filter_string):
         key_type = clause.key_type
         key_name = clause.key
         value = clause.value
         comparator = clause.comparator.upper()
+
+        if key_type == SearchTraceUtils._ATTRIBUTE_IDENTIFIER and key_name == "skill":
+            skill_identities.append(SearchTraceUtils._parse_skill_filter_identity(value))
+            continue
 
         # Check if this is an issue filter (stored in assessments table)
         # Note: Issue filters use the format 'issue.id = "issue-123"', which differs
@@ -11417,6 +11422,32 @@ def _get_filter_clauses_for_search_traces(filter_string, session, dialect, scope
             non_attribute_filters.append(
                 session.query(entity).filter(key_filter, val_filter).subquery()
             )
+
+    if skill_identities:
+        default_workspace = get_request_workspace() or DEFAULT_WORKSPACE_NAME
+
+        # Use one correlated EXISTS per identity so different skill predicates can match
+        # different link rows within the same trace.
+        for workspace, organization, name, version in skill_identities:
+            skill_link_filters = [SqlSpanSkillLink.trace_id == SqlTraceInfo.request_id]
+            skill_link_filters.append(
+                SearchTraceUtils.get_sql_comparison_func("=", dialect)(
+                    SqlSpanSkillLink.skill_workspace, workspace or default_workspace
+                )
+            )
+            skill_link_filters.append(
+                SearchTraceUtils.get_sql_comparison_func("=", dialect)(
+                    SqlSpanSkillLink.skill_organization, organization
+                )
+            )
+            skill_link_filters.append(
+                SearchTraceUtils.get_sql_comparison_func("=", dialect)(
+                    SqlSpanSkillLink.skill_name, name
+                )
+            )
+            if version is not None:
+                skill_link_filters.append(SqlSpanSkillLink.skill_version == version)
+            attribute_filters.append(exists().where(*skill_link_filters))
 
     if span_attribute_filters:
         span_scope_filters = [SqlSpan.experiment_id == SqlTraceInfo.experiment_id]
