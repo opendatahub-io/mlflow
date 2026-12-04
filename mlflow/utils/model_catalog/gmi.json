@@ -2056,7 +2056,7 @@
         "prompt_caching": false,
         "response_schema": false
       },
-      "last_updated_at": "2026-12-01"
+      "last_updated_at": "2026-12-02"
     },
     "tencent/hy4-preview": {
       "mode": "chat",
