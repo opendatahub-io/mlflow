@@ -1,5 +1,26 @@
+import type { TagProps } from '@databricks/design-system';
 import { buildSearchFilterClause } from '../common/utils/SearchUtils';
-import type { AgentPluginStatus, AgentPluginStoredSourceType, AgentPluginVersion } from './types';
+import type { AgentPlugin, AgentPluginStoredSourceType, AgentPluginVersion } from './types';
+import { AgentPluginStatus } from './types';
+import { AgentPluginSourceType } from './types';
+import type { IntlShape, MessageDescriptor } from 'react-intl';
+import { defineMessages } from 'react-intl';
+
+export const STATUS_TAG_COLOR: Record<AgentPluginStatus, TagProps['color']> = {
+  [AgentPluginStatus.DRAFT]: 'charcoal',
+  [AgentPluginStatus.ACTIVE]: 'lime',
+  [AgentPluginStatus.DEPRECATED]: 'lemon',
+  [AgentPluginStatus.DELETED]: 'coral',
+};
+
+export const AGENT_PLUGIN_QUERY_KEYS = {
+  AGENT_PLUGINS_LIST: 'agent_plugins_list',
+  AGENT_PLUGIN: 'agent_plugins',
+  AGENT_PLUGIN_VERSIONS: 'agent_plugins_versions',
+  AGENT_PLUGIN_VERSION: 'agent_plugins_version',
+  AGENT_PLUGIN_VERSION_FILES: 'agent_plugins_version_files',
+  AGENT_PLUGIN_FILE_CONTENT: 'agent_plugins_file_content',
+};
 
 type AgentPluginIdentity = {
   name: string;
@@ -11,24 +32,37 @@ type AgentPluginReference = AgentPluginIdentity & {
   alias?: string;
 };
 
-const validateIdentitySegment = (value: string): string => {
-  if (
-    value.length > 64 ||
-    value !== value.trim() ||
-    !/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/.test(value) ||
-    value.includes('--') ||
-    value.includes('..')
-  ) {
-    throw new Error(`Invalid agent plugin identity segment: ${value}`);
+export const formatAgentPluginIdentity = (name: string, organization = ''): string =>
+  organization ? `@${organization}/${name}` : name;
+
+export const formatAgentPluginOrganization = (organization = ''): string => (organization ? `@${organization}` : '');
+
+export const formatAgentPluginSourceLabel = (sourceType?: AgentPluginSourceType | null): string => {
+  switch (sourceType) {
+    case AgentPluginSourceType.Git:
+      return 'Git';
+    case AgentPluginSourceType.OCI:
+      return 'OCI image';
+    case AgentPluginSourceType.Zip:
+      return 'ZIP archive';
+    case AgentPluginSourceType.MLflow:
+      return 'MLflow artifacts';
+    case AgentPluginSourceType.Assembled:
+      return 'Assembled';
+    default:
+      return '';
   }
-  return value;
 };
 
-export const formatAgentPluginIdentity = (name: string, organization = ''): string => {
-  validateIdentitySegment(name);
-  if (organization) validateIdentitySegment(organization);
-  return organization ? `@${organization}/${name}` : name;
-};
+const AGENT_PLUGIN_STATUS_MESSAGES: Record<AgentPluginStatus, MessageDescriptor> = defineMessages({
+  draft: { defaultMessage: 'Draft', description: 'Agent Plugin version status: draft' },
+  active: { defaultMessage: 'Active', description: 'Agent Plugin version status: active' },
+  deprecated: { defaultMessage: 'Deprecated', description: 'Agent Plugin version status: deprecated' },
+  deleted: { defaultMessage: 'Deleted', description: 'Agent Plugin version status: deleted' },
+});
+
+export const formatAgentPluginStatusLabel = (intl: IntlShape, status: AgentPluginStatus): string =>
+  intl.formatMessage(AGENT_PLUGIN_STATUS_MESSAGES[status]);
 
 const safeDecode = (value: string): string => {
   try {
@@ -195,3 +229,27 @@ export const buildAgentPluginCatalogFilterString = (filters: AgentPluginCatalogF
   ].filter((clause): clause is string => clause !== undefined);
   return clauses.length ? clauses.join(' AND ') : undefined;
 };
+
+export const hasAgentPluginCatalogFilters = ({
+  searchText,
+  status,
+  organization,
+  tagKey,
+  tagValue,
+  sourceType,
+  memberName,
+  mcpMemberName,
+  mcpServerName,
+}: AgentPluginCatalogFilters = {}): boolean =>
+  Boolean(
+    searchText?.trim() ||
+    status ||
+    organization?.trim() ||
+    (tagKey !== undefined && tagValue !== undefined) ||
+    sourceType ||
+    memberName?.trim() ||
+    mcpMemberName?.trim() ||
+    mcpServerName?.trim(),
+  );
+
+export const isAgentPluginDimmed = (plugin: AgentPlugin): boolean => plugin.status !== AgentPluginStatus.ACTIVE;
