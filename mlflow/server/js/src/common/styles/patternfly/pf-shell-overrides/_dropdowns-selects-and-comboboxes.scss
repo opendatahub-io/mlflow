@@ -193,11 +193,21 @@
   [data-component-type='tag'][type='button'] {
     padding: var(--pf-t--global--spacer--xs) var(--pf-t--global--spacer--sm);
     border: var(--pf-t--global--border--width--control--default) solid var(--pf-t--global--border--color--default);
+    border-radius: var(--pf-t--global--border--radius--pill);
     position: relative;
 
     > div > div {
       gap: var(--pf-t--global--spacer--xs);
       background: transparent;
+    }
+
+    /* Some triggers wrap the label and caret in one more element; keep the two centred on each other.
+       The caret's icon box already leaves space after the glyph, so a margin there would push the
+       content off centre. */
+    > div > div > div:has(> span[role='img']) {
+      display: flex;
+      align-items: center;
+      margin-right: 0;
     }
 
     &::after {
@@ -305,6 +315,10 @@
         color: var(--pf-t--global--text--color--on-disabled) !important;
         background-color: var(--pf-t--global--background--color--disabled--default) !important;
 
+        span {
+          color: inherit !important;
+        }
+
         span > svg {
           color: var(--pf-t--global--text--color--on-disabled) !important;
         }
@@ -353,11 +367,16 @@
     overflow-y: auto !important;
     overflow-x: hidden !important;
     max-height: calc(var(--pf-t--global--spacer--4xl) * 6) !important;
-    min-width: var(--radix-popover-trigger-width, var(--radix-popper-anchor-width, 200px)) !important;
-    width: max-content !important;
     padding: var(--pf-t--global--spacer--sm) 0 !important;
     font-family: var(--pf-t--global--font--family--body) !important;
     @include floating-surface;
+
+    /* A typeahead menu marked this way is already sized to its input by the design system. `:where` keeps
+       this rule's specificity as it was, so the available-width clamp further down still wins. */
+    &:where(:not([data-match-trigger-width])) {
+      min-width: var(--radix-popover-trigger-width, var(--radix-popper-anchor-width, 200px)) !important;
+      width: max-content !important;
+    }
 
     > div:has(> [data-combobox-option-list='true']),
     > div:has(> [role='option']),
@@ -907,7 +926,8 @@
 
     [role='separator'] {
       height: 0 !important;
-      margin: var(--pf-t--global--spacer--sm) 0 !important;
+      /* Same gap as the menu's own padding, so a highlighted row sits evenly between edge and divider */
+      margin: var(--pf-t--global--spacer--xs) 0 !important;
       padding: 0 !important;
       border: none !important;
       border-block-start: var(--pf-t--global--border--width--divider--default) solid
@@ -950,10 +970,47 @@
       cursor: pointer;
     }
 
-    > [role='menuitemcheckbox'] > :first-child,
-    > [role='menuitemradio'] > :first-child,
-    > [role='group'] > [role='menuitemcheckbox'] > :first-child,
-    > [role='group'] > [role='menuitemradio'] > :first-child {
+    [role='menuitem'] > div:has(> span[role='img']:only-child) {
+      display: inline-flex;
+      align-items: center;
+    }
+
+    /* Destructive items: PF menu item `pf-m-danger` */
+    [role='menuitem'][data-danger]:not([data-disabled]):not([aria-disabled='true']) {
+      color: var(--pf-t--global--text--color--status--danger--default) !important;
+
+      /* The icon wrapper sets its own colour, so every level has to follow the item */
+      * {
+        color: inherit !important;
+      }
+
+      &:hover,
+      &:focus,
+      &[data-highlighted] {
+        color: var(--pf-t--global--text--color--status--danger--hover) !important;
+      }
+    }
+
+    > [role='menuitemcheckbox'],
+    > [role='menuitemradio'],
+    > [role='group'] > [role='menuitemcheckbox'],
+    > [role='group'] > [role='menuitemradio'] {
+      padding-block: var(--pf-t--global--spacer--sm) !important;
+      padding-inline: calc(
+          var(--pf-t--global--spacer--md) + var(--pf-t--global--icon--size--lg) + var(--pf-t--global--spacer--sm)
+        )
+        var(--pf-t--global--spacer--md) !important;
+
+      > span[data-state]:first-child {
+        left: var(--pf-t--global--spacer--md) !important;
+        margin-left: 0 !important;
+      }
+    }
+
+    > [role='menuitemcheckbox'] > span[data-state]:first-child,
+    > [role='menuitemradio'] > span[data-state]:first-child,
+    > [role='group'] > [role='menuitemcheckbox'] > span[data-state]:first-child,
+    > [role='group'] > [role='menuitemradio'] > span[data-state]:first-child {
       color: var(--pf-t--global--icon--color--brand--default) !important;
     }
   }

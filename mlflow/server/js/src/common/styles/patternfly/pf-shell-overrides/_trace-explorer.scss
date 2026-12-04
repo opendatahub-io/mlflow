@@ -24,6 +24,16 @@
       background-color: var(--pf-t--global--color--brand--clicked) !important;
     }
   }
+
+  button.du-bois-dark-btn.du-bois-dark-btn-primary.du-bois-dark-btn-icon-only:not(.du-bois-dark-btn-dangerous):enabled,
+  button.du-bois-light-btn.du-bois-light-btn-primary.du-bois-light-btn-icon-only:not(
+      .du-bois-light-btn-dangerous
+    ):enabled {
+    span[role='img'],
+    span > svg {
+      color: var(--pf-t--global--icon--color--on-brand--default) !important;
+    }
+  }
 }
 
 // The linked-prompts popover also mounts a fresh Du Bois theme, so Du Bois
@@ -34,5 +44,21 @@
   &:hover,
   &:focus {
     color: var(--pf-t--global--text--color--link--hover) !important;
+  }
+}
+
+// Span tree rows are too short for a regular label, so the assessment count is a PF compact label
+// (no block padding). Otherwise the row clips the top of the badge.
+.pf-shell-root [role][data-component-id='shared.model-trace-explorer.assessment-count'] {
+  $compact-label-height: calc(var(--pf-t--global--font--size--body--sm) * var(--pf-t--global--font--line-height--body));
+
+  > div,
+  > div > div:last-child {
+    height: $compact-label-height;
+    line-height: $compact-label-height;
+  }
+
+  span:not([role='img']) {
+    line-height: inherit;
   }
 }

@@ -751,11 +751,18 @@
 
       > div:last-child {
         display: block;
+        /* Keeps block-level content (an icon-only tag) centred now that the tag's own flex centring is gone */
+        align-content: center;
         min-width: 0;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
       }
+    }
+
+    /* The design system's `text-top` rides high with the PF font; this centres the icon on the text */
+    span[role='img'] {
+      vertical-align: -0.125em;
     }
   }
 
