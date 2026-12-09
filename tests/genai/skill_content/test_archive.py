@@ -96,6 +96,57 @@ def test_package_roundtrip_keeps_exact_names_with_whitespace(tmp_path):
     assert compute_tree_digest(extracted) == compute_tree_digest(source)
 
 
+@pytest.mark.parametrize("include_empty_dirs", [False, True])
+@pytest.mark.parametrize("unicode_form", ["NFC", "NFD"])
+def test_package_can_preserve_empty_directories_without_changing_digest(
+    tmp_path, include_empty_dirs, unicode_form
+):
+    source = tmp_path / "source"
+    unicode_dir = unicodedata.normalize(unicode_form, "café")
+    _write_tree(
+        source,
+        {
+            "SKILL.md": b"---\nname: demo\n---\n",
+            "with-content/file.txt": b"data",
+            f"{unicode_dir}/file.txt": b"unicode",
+        },
+    )
+    for directory in ["empty", "nested/empty", "with-content/empty", f"{unicode_dir}/empty"]:
+        (source / directory).mkdir(parents=True)
+
+    archive = package_skill_tree(
+        source, tmp_path / "a.tar.gz", include_empty_dirs=include_empty_dirs
+    )
+    (source / "empty").touch()
+    repeated = package_skill_tree(
+        source, tmp_path / "b.tar.gz", include_empty_dirs=include_empty_dirs
+    )
+    assert archive.read_bytes() == repeated.read_bytes()
+    extracted = extract_skill_archive(archive, tmp_path / "extracted")
+
+    for directory in ["empty", "nested/empty", "with-content/empty", "café/empty"]:
+        assert (extracted / directory).is_dir() == include_empty_dirs
+    assert compute_tree_digest(extracted) == compute_tree_digest(source)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows cannot create a directory with a colon")
+def test_preserved_empty_directories_obey_portable_path_rules(tmp_path):
+    source = tmp_path / "source"
+    (source / "bad:name").mkdir(parents=True)
+
+    with pytest.raises(MlflowException, match="must not contain ':'"):
+        package_skill_tree(source, tmp_path / "out.tar.gz", include_empty_dirs=True)
+
+
+def test_preserved_empty_directories_reject_links(tmp_path):
+    source = tmp_path / "source"
+    (source / "empty").mkdir(parents=True)
+    (source / "link").symlink_to(source / "empty", target_is_directory=True)
+
+    with pytest.raises(MlflowException, match="symbolic links"):
+        package_skill_tree(source, tmp_path / "out.tar.gz", include_empty_dirs=True)
+
+
 @pytest.mark.parametrize(
     ("members", "message"),
     [
