@@ -5,6 +5,8 @@ description: Register a packaged Agent Plugin and its new Skill versions in one 
 
 # Import Agent Plugins through REST
 
+Use the [Python or CLI preview](./introspect-agent-plugins.mdx) to inspect a package's format, manifest, Skills, MCP configurations, and warnings before preparing an import request.
+
 `POST /api/3.0/mlflow/agent-plugins/import` registers a client-prepared package. The same route is available under `/ajax-api/3.0/mlflow/agent-plugins/import`. Both honor the server's static prefix and request workspace.
 
 The server creates the plugin version, fresh integer versions for its Skills, new inline MCP access endpoints, and memberships in one registry transaction. A failure rolls back these records together. The response contains `plugin_version` and `member_skill_versions`, including allocated versions and endpoint IDs, so clients can use the result without follow-up reads.
