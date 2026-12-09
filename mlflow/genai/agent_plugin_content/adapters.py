@@ -1,6 +1,5 @@
 """Format selection and Skill discovery on already acquired plugin content."""
 
-import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,6 +11,9 @@ from mlflow.genai.agent_plugin_content.inspection import (
     PluginContent,
     SkillCandidate,
 )
+from mlflow.genai.agent_plugin_content.json_utils import read_json_object
+from mlflow.genai.agent_plugin_content.mcp import discover_mcp_servers
+from mlflow.genai.agent_plugin_content.other_content import discover_other_content
 from mlflow.genai.agent_plugin_content.validation import (
     PLUGIN_SCHEMA,
     get_agent_plugin_schema_version,
@@ -40,44 +42,6 @@ class PluginInspection:
 
     preview: PluginIntrospectionResult
     skills: list[InspectedPluginSkill]
-
-
-def _unique_json_object(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("Duplicate JSON key")
-        result[key] = value
-    return result
-
-
-def _reject_json_constant(value):
-    raise ValueError("Non-finite JSON number")
-
-
-def _read_manifest(root: Path, relative: str) -> dict[str, Any] | None:
-    path = root / relative
-    if not path.exists():
-        return None
-    if not path.is_file():
-        raise invalid_content(f"{relative} must be a regular file.")
-    try:
-        text = path.read_text(encoding="utf-8-sig")
-    except UnicodeError:
-        raise invalid_content(f"{relative} must contain valid UTF-8 JSON.") from None
-    except OSError as e:
-        raise content_unreadable(relative, e) from None
-    try:
-        manifest = json.loads(
-            text, object_pairs_hook=_unique_json_object, parse_constant=_reject_json_constant
-        )
-    except (ValueError, RecursionError):
-        raise invalid_content(
-            f"{relative} must contain a valid JSON object with unique keys."
-        ) from None
-    if not isinstance(manifest, dict):
-        raise invalid_content(f"{relative} must contain a JSON object.")
-    return manifest
 
 
 def _candidate(
@@ -167,7 +131,7 @@ def _generic_skills(root: Path, plugin_name: str | None) -> list[SkillCandidate]
 
 
 def inspect_plugin(content: PluginContent, *, plugin_name: str | None = None) -> PluginInspection:
-    """Select an adapter and inspect its Skills while acquired content is alive.
+    """Inspect format, Skills, MCP configurations, and retained package content.
 
     Standard root manifests take precedence and validate without falling back.
     Claude manifests translate shared metadata; harness-specific settings remain
@@ -177,11 +141,13 @@ def inspect_plugin(content: PluginContent, *, plugin_name: str | None = None) ->
 
     The fallback ``plugin_name`` is used only for unnamed generic packages. A
     preview can leave it unset; temporary directory names never supply identity.
-    MCP discovery and reporting of other content are separate inspection phases.
+    MCP and other-content problems produce structured warnings after fatal
+    manifest and Skill validation. No commands or configuration values are expanded.
     """
     root = content.root
     detected_format: Literal["agent-plugins", "claude-code", "generic"]
-    standard = _read_manifest(root, "plugin.json")
+    standard = read_json_object(root, "plugin.json")
+    claude = None
     schema_version = None
     if standard is not None and "$schema" in standard:
         if standard["$schema"] is None:
@@ -191,7 +157,7 @@ def inspect_plugin(content: PluginContent, *, plugin_name: str | None = None) ->
         detected_format = "agent-plugins"
         manifest, warnings = validate_plugin_manifest(standard)
         candidates = _child_skills(root, root / "skills", legacy=False)
-    elif (claude := _read_manifest(root, _CLAUDE_MANIFEST)) is not None:
+    elif (claude := read_json_object(root, _CLAUDE_MANIFEST)) is not None:
         detected_format = "claude-code"
         metadata = {key: claude[key] for key in _SHARED_METADATA_FIELDS if key in claude}
         manifest, warnings = validate_plugin_manifest(
@@ -208,6 +174,13 @@ def inspect_plugin(content: PluginContent, *, plugin_name: str | None = None) ->
         candidates = _generic_skills(root, manifest.get("name"))
 
     skills = content.inspect_skills(candidates)
+    mcp_servers, mcp_warnings = discover_mcp_servers(root)
+    other_content, content_warnings = discover_other_content(
+        root,
+        skill_paths=[skill.path for skill in skills],
+        plugin_json=manifest,
+        claude_manifest=claude,
+    )
     return PluginInspection(
         preview=PluginIntrospectionResult(
             detected_format=detected_format,
@@ -215,7 +188,9 @@ def inspect_plugin(content: PluginContent, *, plugin_name: str | None = None) ->
             plugin_json=manifest,
             source_type=content.resolved.source_type,
             skills=[IntrospectedSkill(name=skill.name, path=skill.path) for skill in skills],
-            warnings=warnings,
+            mcp_servers=mcp_servers,
+            recognized_unregistered_content=other_content,
+            warnings=[*warnings, *mcp_warnings, *content_warnings],
         ),
         skills=skills,
     )
