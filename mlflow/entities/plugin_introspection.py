@@ -36,6 +36,8 @@ class PluginIntrospectionResult:
     ``plugin_json`` may lack a version until import supplies one. ``plugin_name`` is
     ``None`` when an adapter cannot infer it. MCP endpoints have no allocated ``id``;
     their configuration strings, including placeholders, remain unexpanded.
+    An endpoint's ``workspace`` reflects the active client context or its default;
+    it is not a server-assigned value or confirmation of workspace access.
     ``source_type`` is prospective: local directories would become ``mlflow`` uploads.
     ``recognized_unregistered_content`` lists retained component paths; inline
     declarations use JSON Pointer URI fragments. These are not registry members.
