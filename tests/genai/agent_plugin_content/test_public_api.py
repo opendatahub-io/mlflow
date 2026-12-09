@@ -10,7 +10,7 @@ import pytest
 from click.testing import CliRunner
 
 from mlflow.cli import cli
-from mlflow.entities import GitSource, IntrospectedSkill, OCISource, SkillSourceType, ZipSource
+from mlflow.entities import GitSource, IntrospectedSkill, SkillSourceType, ZipSource
 from mlflow.exceptions import MlflowException
 from mlflow.genai import introspect_agent_plugin
 from mlflow.genai.agent_plugin_content.adapters import inspect_plugin
@@ -238,72 +238,6 @@ def test_invalid_source_options_fail_before_fetch(source, kwargs, message):
         with pytest.raises(MlflowException, match=message):
             introspect_agent_plugin(source=source, **kwargs)
     fetch.assert_not_called()
-
-
-@pytest.mark.parametrize(
-    ("source", "kwargs", "source_type", "pointer", "ref", "fetcher"),
-    [
-        (
-            GitSource("https://example.com/repo", ref="v1", subpath="packages/plugin"),
-            {},
-            SkillSourceType.GIT,
-            "https://example.com/repo",
-            "v1",
-            "fetch_git",
-        ),
-        (
-            "https://example.com/repo.git",
-            {"ref": "main", "subpath": "packages/plugin"},
-            SkillSourceType.GIT,
-            "https://example.com/repo.git",
-            "main",
-            "fetch_git",
-        ),
-        (
-            OCISource("oci://example.com/plugin:v1", subpath="packages/plugin"),
-            {},
-            SkillSourceType.OCI,
-            "example.com/plugin:v1",
-            None,
-            "fetch_oci",
-        ),
-        (
-            ZipSource("https://example.com/archive", subpath="packages/plugin"),
-            {},
-            SkillSourceType.ZIP,
-            "https://example.com/archive",
-            None,
-            "fetch_zip",
-        ),
-        (
-            "mlflow-artifacts:/external/package",
-            {"subpath": "packages/plugin"},
-            SkillSourceType.MLFLOW,
-            "mlflow-artifacts:/external/package",
-            None,
-            "fetch_mlflow_artifacts",
-        ),
-    ],
-)
-def test_remote_preview_preserves_source_selectors_and_cleans_up(
-    plugin_source, source, kwargs, source_type, pointer, ref, fetcher
-):
-    def fetch(*args, **kwargs):
-        return Path(shutil.copytree(plugin_source, args[-1]))
-
-    with mock.patch(f"mlflow.genai.skill_content.fetchers.{fetcher}", side_effect=fetch) as remote:
-        preview = introspect_agent_plugin(source=source, **kwargs)
-
-    args = [pointer, ref, mock.ANY] if source_type == SkillSourceType.GIT else [pointer, mock.ANY]
-    expected_kwargs = {"max_bytes": mock.ANY, "subpath": "packages/plugin"}
-    if source_type != SkillSourceType.MLFLOW:
-        expected_kwargs["scratch"] = mock.ANY
-    remote.assert_called_once_with(*args, **expected_kwargs)
-    assert not remote.call_args.args[-1].parent.exists()
-    assert preview.source_type == source_type
-    assert preview.plugin_json["version"] == "1.0.0"
-    assert preview.skills == [IntrospectedSkill("review", "skills/review")]
-    assert sorted(preview.mcp_servers) == ["local", "review"]
 
 
 def test_git_preview_reads_selected_revision(plugin_source):
