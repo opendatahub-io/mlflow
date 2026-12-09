@@ -55,6 +55,23 @@ def test_manifest_validation_accepts_missing_import_time_version():
     assert warnings == []
 
 
+def test_synthesized_preview_can_explicitly_omit_name():
+    manifest = {"$schema": PLUGIN_SCHEMA, "version": "1"}
+
+    validated, warnings = validate_plugin_manifest(manifest, require_name=False)
+
+    assert validated == {"$schema": PLUGIN_SCHEMA, "version": "1.0.0"}
+    assert warnings == []
+    with pytest.raises(MlflowException, match="plugin_json.name must be a string"):
+        validate_plugin_manifest(manifest)
+
+
+@pytest.mark.parametrize("name", [None, 1, "", "Invalid", "invalid_name"])
+def test_optional_preview_name_still_validates_supplied_values(name):
+    with pytest.raises(MlflowException, match="name"):
+        validate_plugin_manifest({"$schema": PLUGIN_SCHEMA, "name": name}, require_name=False)
+
+
 def test_manifest_warning_order_and_relative_location():
     manifest = {"$schema": PLUGIN_SCHEMA, "name": "plugin", "zeta": 1, "alpha": 2}
 

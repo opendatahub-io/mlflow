@@ -134,6 +134,8 @@ def load_plugin_content(
             return
 
         with TemporaryDirectory(prefix="mlflow-plugin-content-") as tmp:
-            archive = package_skill_tree(fetched.root, Path(tmp) / "package.tar.gz")
+            archive = package_skill_tree(
+                fetched.root, Path(tmp) / "package.tar.gz", include_empty_dirs=True
+            )
             root = extract_skill_archive(archive, Path(tmp) / "tree", max_bytes=limit)
             yield PluginContent(root=root, resolved=fetched.resolved, archive=archive)

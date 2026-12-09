@@ -59,7 +59,7 @@ def get_agent_plugin_schema_version(schema: str | None) -> str | None:
 
 
 def validate_plugin_manifest(
-    plugin_json: dict[str, Any], *, path: str = "plugin.json"
+    plugin_json: dict[str, Any], *, path: str = "plugin.json", require_name: bool = True
 ) -> tuple[dict[str, Any], list[PluginImportWarning]]:
     """Validate known fields and return detached metadata and structured warnings.
 
@@ -67,6 +67,8 @@ def validate_plugin_manifest(
     submitted manifest. Unknown fields and schema identifiers are preserved. A
     supplied version is normalized, but its presence is an import-time requirement.
     Request/path identity matching and version completeness remain with registration.
+    Only synthesized generic previews may omit the name with ``require_name=False``;
+    a supplied name is always validated.
     """
     if not isinstance(plugin_json, dict):
         raise MlflowException.invalid_parameter_value("plugin_json must be an object.")
@@ -96,9 +98,10 @@ def validate_plugin_manifest(
         raise MlflowException.invalid_parameter_value(
             "plugin_json requires a non-empty '$schema' string."
         )
-    if not isinstance(manifest.get("name"), str):
-        raise MlflowException.invalid_parameter_value("plugin_json.name must be a string.")
-    _validate_agent_plugin_name(manifest["name"])
+    if require_name or "name" in manifest:
+        if not isinstance(manifest.get("name"), str):
+            raise MlflowException.invalid_parameter_value("plugin_json.name must be a string.")
+        _validate_agent_plugin_name(manifest["name"])
     for key in ("description", "homepage", "repository", "license"):
         if key in manifest and not isinstance(manifest[key], str):
             raise MlflowException.invalid_parameter_value(f"plugin_json.{key} must be a string.")

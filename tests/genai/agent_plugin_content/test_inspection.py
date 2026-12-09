@@ -241,9 +241,9 @@ def test_shared_size_limit(plugin_source, monkeypatch, explicit_limit):
 
 
 def test_local_snapshot_failure_cleans_up(plugin_source):
-    def package_growing_tree(root, output):
+    def package_growing_tree(root, output, **kwargs):
         (root / "large.txt").write_bytes(b"x" * 1024)
-        return package_skill_tree(root, output)
+        return package_skill_tree(root, output, **kwargs)
 
     with mock.patch(
         "mlflow.genai.agent_plugin_content.inspection.package_skill_tree",
@@ -253,7 +253,7 @@ def test_local_snapshot_failure_cleans_up(plugin_source):
             with load_plugin_content(str(plugin_source), max_bytes=512):
                 pytest.fail("A snapshot that grew past the limit must not be inspected")
 
-    package.assert_called_once_with(plugin_source, mock.ANY)
+    package.assert_called_once_with(plugin_source, mock.ANY, include_empty_dirs=True)
     assert not package.call_args.args[1].parent.exists()
 
 
