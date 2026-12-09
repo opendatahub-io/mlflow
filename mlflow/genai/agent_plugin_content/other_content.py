@@ -1,5 +1,5 @@
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from mlflow.entities.plugin_introspection import PluginImportWarning
@@ -55,9 +55,12 @@ def discover_other_content(
     plugin_json: dict[str, Any],
     claude_manifest: dict[str, Any] | None = None,
 ) -> tuple[list[str], list[PluginImportWarning]]:
-    """Report retained top-level components outside the discovered Skill trees.
+    """Report retained components outside discovered Skill trees.
 
-    Known support directories are listed without warnings. Native components and
+    Descend through Skill containers, pruning each actual Skill directory. At a
+    root Skill, still report known native components and extension directories,
+    while treating other directories as supporting content. Elsewhere, known
+    support directories are listed without warnings. Native components and
     client extension directories are listed with an explanation of their lack of
     registry membership. Unknown component directories produce warnings only;
     ordinary root files, such as documentation, remain package content silently.
@@ -66,23 +69,37 @@ def discover_other_content(
     """
     recognized = []
     warnings = []
-    skill_containers = {path.split("/", 1)[0] for path in skill_paths}
-    if "." not in skill_containers:
+    skill_roots = set(skill_paths)
+    skill_containers = {
+        parent.as_posix() for path in skill_paths for parent in PurePosixPath(path).parents
+    }
+    root_is_skill = "." in skill_roots
+    pending = [root]
+    while pending:
+        directory = pending.pop()
         try:
-            children = sorted(root.iterdir())
+            children = sorted(directory.iterdir())
         except OSError as e:
-            raise content_unreadable(".", e) from None
+            raise content_unreadable(directory.relative_to(root).as_posix(), e) from None
         for child in children:
-            path = child.name
-            if path in _RESERVED_PATHS or path in skill_containers:
+            path = child.relative_to(root).as_posix()
+            if path in skill_roots:
+                continue
+            if path in skill_containers:
+                pending.append(child)
+                continue
+            if path in _RESERVED_PATHS or (root_is_skill and path == "SKILL.md"):
                 continue
             if path == ".claude-plugin" and claude_manifest is not None:
                 continue
-            if path in _SUPPORT_DIRECTORIES and child.is_dir():
+            if child.name in _SUPPORT_DIRECTORIES and child.is_dir():
+                if not root_is_skill:
+                    recognized.append(path)
+            elif child.name in _NATIVE_PATHS or (
+                child.is_dir() and _EXTENSION_DIRECTORY.fullmatch(child.name)
+            ):
                 recognized.append(path)
-            elif path in _NATIVE_PATHS or (child.is_dir() and _EXTENSION_DIRECTORY.fullmatch(path)):
-                recognized.append(path)
-                if path == ".mcp.json":
+                if child.name == ".mcp.json":
                     category = "unsupported_mcp_format"
                     message = (
                         "Harness-native MCP configuration is retained as package content, "
@@ -92,7 +109,7 @@ def discover_other_content(
                     category = "unsupported_content"
                     message = "This component is retained as package content but is not registered."
                 warnings.append(PluginImportWarning(category, path, message))
-            elif child.is_dir():
+            elif child.is_dir() and not root_is_skill:
                 warnings.append(
                     PluginImportWarning(
                         "unrecognized_content",
@@ -102,6 +119,7 @@ def discover_other_content(
                     )
                 )
 
+    warnings.sort(key=lambda warning: warning.path)
     if claude_manifest is not None:
         fields = claude_manifest.keys() - plugin_json.keys() - {"skills", "$schema"}
         for field in sorted(fields):

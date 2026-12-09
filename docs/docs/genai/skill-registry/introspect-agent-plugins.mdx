@@ -78,7 +78,7 @@ A malformed selected manifest fails inspection instead of falling back to anothe
 | `recognized_unregistered_content` | Retained content paths and native declarations that are not registered as members.                                |
 | `warnings`                        | Recoverable issues, each with `category`, `path`, and `message`.                                                  |
 
-The Python result and nested preview types are available from `mlflow.entities`. The CLI's JSON representation matches `dataclasses.asdict(preview)`. The returned metadata remains usable after temporary content has been removed. A preview is not itself an import request: import preparation also needs source and member metadata, registry identities, and versions.
+The Python result and nested preview types are available from `mlflow.entities`. The CLI's JSON representation matches `dataclasses.asdict(preview)`. Each MCP endpoint's `workspace` reflects the active client workspace or the `default` fallback. It is not assigned by a server and does not confirm workspace access. The returned metadata remains usable after temporary content has been removed. A preview is not itself an import request: import preparation also needs source and member metadata, registry identities, and versions.
 
 ## MCP configurations and warnings
 
@@ -88,6 +88,8 @@ All adapters inspect only standard root `mcp.json` for MCP membership. The file 
 - An invalid individual entry produces an `invalid_mcp_entry` warning. That entry is skipped; valid siblings remain in the preview.
 - Harness-native formats such as `.mcp.json` and Claude Code's `mcpServers` declaration produce `unsupported_mcp_format` warnings and remain outside standard MCP membership.
 - Other native components and extension directories are reported as retained content. Unknown component directories produce `unrecognized_content` warnings.
+
+Components beside nested Skill directories are reported separately. Content inside a discovered Skill remains its supporting content. When the package root is itself a Skill, known native components such as root `.mcp.json` and `hooks/` are still reported; ordinary supporting directories remain quiet.
 
 Warning paths can include a JSON Pointer URI fragment, such as `mcp.json#/mcpServers/search`, to locate an entry. Invalid selected manifests, duplicate or invalid Skill names, malformed `SKILL.md` files, and unsafe filesystem paths are fatal errors. The CLI returns a nonzero exit code for these errors; recoverable warnings remain in successful JSON output.
 

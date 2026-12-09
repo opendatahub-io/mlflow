@@ -89,8 +89,8 @@ def test_claude_native_declarations_are_not_read_or_interpreted(tmp_path):
     assert all("private-secret" not in warning.message for warning in warnings)
 
 
-@pytest.mark.parametrize("skill_path", [".", "custom/review"])
-def test_skill_supporting_content_is_not_reported_as_unknown_components(tmp_path, skill_path):
+@pytest.mark.parametrize("skill_path", ["custom/review", "custom/nested/review"])
+def test_nested_skill_supporting_content_is_not_reported_as_components(tmp_path, skill_path):
     directory = tmp_path / skill_path
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "SKILL.md").write_text("---\nname: review\n---\nInstructions.")
@@ -105,6 +105,73 @@ def test_skill_supporting_content_is_not_reported_as_unknown_components(tmp_path
     assert preview.mcp_servers == {}
     assert preview.recognized_unregistered_content == []
     assert preview.warnings == []
+
+
+@pytest.mark.parametrize("detected_format", ["generic", "claude-code"])
+def test_root_skill_still_reports_known_native_components(tmp_path, detected_format):
+    (tmp_path / "SKILL.md").write_text("---\nname: review\n---\nInstructions.")
+    for name in ["hooks", "unknown", "scripts"]:
+        directory = tmp_path / name
+        directory.mkdir()
+        (directory / "data.txt").write_text("Retained content")
+    (tmp_path / ".mcp.json").write_text("Native content is not parsed")
+    if detected_format == "claude-code":
+        (tmp_path / ".claude-plugin").mkdir()
+        (tmp_path / ".claude-plugin/plugin.json").write_text('{"name": "plugin"}')
+    original_digest = compute_tree_digest(tmp_path)
+
+    with load_plugin_content(str(tmp_path)) as content:
+        preview = inspect_plugin(content).preview
+
+    assert preview.detected_format == detected_format
+    assert preview.skills == [IntrospectedSkill("review", ".")]
+    assert preview.mcp_servers == {}
+    assert preview.recognized_unregistered_content == [".mcp.json", "hooks"]
+    assert [(warning.category, warning.path) for warning in preview.warnings] == [
+        ("unsupported_mcp_format", ".mcp.json"),
+        ("unsupported_content", "hooks"),
+    ]
+    assert compute_tree_digest(tmp_path) == original_digest
+
+
+@pytest.mark.parametrize("skill_path", ["tools/sk", "deep/tools/sk", "skills/sk"])
+@pytest.mark.parametrize("detected_format", ["generic", "claude-code"])
+def test_skill_containers_do_not_hide_sibling_components(tmp_path, skill_path, detected_format):
+    directory = tmp_path / skill_path
+    directory.mkdir(parents=True)
+    (directory / "SKILL.md").write_text("---\nname: review\n---\nInstructions.")
+    (directory / ".mcp.json").write_text("Skill supporting content")
+    (directory / "hooks").mkdir()
+    (directory / "hooks/retained.txt").write_text("Skill supporting content")
+    container = directory.parent
+    for name in ["hooks", "scripts", "skipped"]:
+        (container / name).mkdir()
+        (container / name / "retained.txt").write_text("Content beside the Skill")
+    (container / ".mcp.json").write_text("Native content is not parsed")
+    if detected_format == "claude-code":
+        (tmp_path / ".claude-plugin").mkdir()
+        (tmp_path / ".claude-plugin/plugin.json").write_text(
+            json.dumps({"name": "plugin", "skills": [f"./{skill_path}"]})
+        )
+    relative = container.relative_to(tmp_path).as_posix()
+    original_digest = compute_tree_digest(tmp_path)
+
+    with load_plugin_content(str(tmp_path)) as content:
+        preview = inspect_plugin(content).preview
+
+    assert preview.skills == [IntrospectedSkill("review", skill_path)]
+    assert preview.mcp_servers == {}
+    assert preview.recognized_unregistered_content == [
+        f"{relative}/.mcp.json",
+        f"{relative}/hooks",
+        f"{relative}/scripts",
+    ]
+    assert [(warning.category, warning.path) for warning in preview.warnings] == [
+        ("unsupported_mcp_format", f"{relative}/.mcp.json"),
+        ("unsupported_content", f"{relative}/hooks"),
+        ("unrecognized_content", f"{relative}/skipped"),
+    ]
+    assert compute_tree_digest(tmp_path) == original_digest
 
 
 def test_mixed_members_keep_shared_names_and_only_read_root_mcp(tmp_path):

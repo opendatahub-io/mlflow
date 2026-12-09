@@ -19,6 +19,7 @@ from mlflow.genai.agent_plugin_content.validation import PLUGIN_SCHEMA
 from mlflow.genai.skill_content.digest import compute_tree_digest
 from mlflow.store.artifact.local_artifact_repo import LocalArtifactRepository
 from mlflow.tracking.client import MlflowClient
+from mlflow.utils.workspace_context import WorkspaceContext
 
 
 @pytest.fixture
@@ -143,6 +144,50 @@ def test_zero_skill_preview_succeeds(tmp_path, mcp_contents):
     assert [warning.category for warning in preview.warnings] == (
         ["invalid_mcp_file"] if mcp_contents == "malformed" else []
     )
+
+
+@pytest.mark.parametrize("workspace", [None, "team-a"])
+def test_preview_endpoint_workspace_follows_client_context(plugin_source, workspace):
+    source = str(plugin_source / "packages/plugin")
+    with WorkspaceContext(workspace):
+        preview = introspect_agent_plugin(source=source)
+        result = CliRunner().invoke(cli, ["agent-plugins", "introspect", "--source", source])
+
+    assert result.exit_code == 0
+    assert json.loads(result.stdout) == json.loads(json.dumps(asdict(preview)))
+    for endpoint in preview.mcp_servers.values():
+        assert endpoint.id is None
+        assert endpoint.workspace == (workspace or "default")
+
+
+@pytest.mark.parametrize(
+    ("manifest", "detail"),
+    [
+        ({}, "plugin_json.name must be a string"),
+        ({"name": "Invalid"}, "Invalid agent plugin name"),
+        ({"name": "plugin", "version": "v1"}, "Invalid semantic version for plugin_json.version"),
+        ({"name": "plugin", "description": 3}, "plugin_json.description must be a string"),
+        ({"name": "plugin", "author": "Author"}, "plugin_json.author must be an object"),
+        ({"name": "plugin", "keywords": "tools"}, "plugin_json.keywords must be a list"),
+    ],
+)
+def test_claude_validation_errors_identify_source_manifest(tmp_path, manifest, detail):
+    (tmp_path / ".claude-plugin").mkdir()
+    (tmp_path / ".claude-plugin/plugin.json").write_text(json.dumps(manifest))
+    (tmp_path / "SKILL.md").write_text("---\nname: review\n---\nInstructions.")
+
+    with pytest.raises(
+        MlflowException, match=r"^Cannot adapt \.claude-plugin/plugin\.json:"
+    ) as exc:
+        introspect_agent_plugin(source=str(tmp_path))
+    result = CliRunner().invoke(cli, ["agent-plugins", "introspect", "--source", str(tmp_path)])
+
+    assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
+    assert detail in exc.value.message
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert result.stderr == f"Error: {exc.value.message}\n"
+    assert str(tmp_path) not in result.stderr
 
 
 @pytest.mark.parametrize("failure", ["manifest", "skill", "duplicate", "symlink"])

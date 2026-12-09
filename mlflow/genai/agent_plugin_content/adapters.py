@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from mlflow.entities.plugin_introspection import IntrospectedSkill, PluginIntrospectionResult
+from mlflow.exceptions import MlflowException
 from mlflow.genai.agent_plugin_content.inspection import (
     InspectedPluginSkill,
     PluginContent,
@@ -22,6 +23,7 @@ from mlflow.genai.agent_plugin_content.validation import (
 from mlflow.genai.skill_content.errors import content_unreadable, invalid_content
 from mlflow.genai.skill_content.paths import canonical_relative_path, resolve_contained
 from mlflow.genai.skill_content.skill_md import SKILL_MANIFEST_FILE
+from mlflow.protos.databricks_pb2 import ErrorCode
 
 _CLAUDE_MANIFEST = ".claude-plugin/plugin.json"
 _SHARED_METADATA_FIELDS = (
@@ -160,9 +162,15 @@ def inspect_plugin(content: PluginContent, *, plugin_name: str | None = None) ->
     elif (claude := read_json_object(root, _CLAUDE_MANIFEST)) is not None:
         detected_format = "claude-code"
         metadata = {key: claude[key] for key in _SHARED_METADATA_FIELDS if key in claude}
-        manifest, warnings = validate_plugin_manifest(
-            {"$schema": PLUGIN_SCHEMA, **metadata}, path=_CLAUDE_MANIFEST
-        )
+        try:
+            manifest, warnings = validate_plugin_manifest(
+                {"$schema": PLUGIN_SCHEMA, **metadata}, path=_CLAUDE_MANIFEST
+            )
+        except MlflowException as e:
+            raise MlflowException(
+                f"Cannot adapt {_CLAUDE_MANIFEST}: {e.message}",
+                error_code=ErrorCode.Value(e.error_code),
+            ) from None
         candidates = _claude_skills(root, claude)
     else:
         detected_format = "generic"

@@ -65,6 +65,7 @@ def test_standard_precedence_fixed_locations_and_detached_metadata(tmp_path):
         ("unsupported_content", ".claude-plugin"),
         ("unsupported_content", "SKILL.md"),
         ("unrecognized_content", "custom"),
+        ("unrecognized_content", "skills/group"),
     ]
     [member] = inspection.skills
     assert member.name == "declared"
