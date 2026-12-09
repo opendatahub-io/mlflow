@@ -9,7 +9,10 @@ from mlflow.utils.annotations import experimental
 @experimental(version="3.18.1")
 @dataclass(frozen=True)
 class PluginImportWarning:
-    """A recoverable inspection problem, located relative to the selected plugin root."""
+    """A recoverable problem located relative to the selected plugin root.
+
+    A path may include a JSON Pointer URI fragment to identify a declaration.
+    """
 
     category: str
     path: str
@@ -34,6 +37,8 @@ class PluginIntrospectionResult:
     ``None`` when an adapter cannot infer it. MCP endpoints have no allocated ``id``;
     their configuration strings, including placeholders, remain unexpanded.
     ``source_type`` is prospective: local directories would become ``mlflow`` uploads.
+    ``recognized_unregistered_content`` lists retained component paths; inline
+    declarations use JSON Pointer URI fragments. These are not registry members.
     """
 
     detected_format: Literal["agent-plugins", "claude-code", "generic"]

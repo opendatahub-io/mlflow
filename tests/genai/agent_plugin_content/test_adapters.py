@@ -12,6 +12,7 @@ from mlflow.entities.skill_source import GitSource, SkillSourceType
 from mlflow.exceptions import MlflowException
 from mlflow.genai.agent_plugin_content.adapters import inspect_plugin
 from mlflow.genai.agent_plugin_content.inspection import load_plugin_content
+from mlflow.genai.agent_plugin_content.mcp import MCP_SCHEMA
 from mlflow.genai.agent_plugin_content.validation import PLUGIN_SCHEMA
 from mlflow.genai.skill_content.digest import compute_tree_digest
 
@@ -61,6 +62,9 @@ def test_standard_precedence_fixed_locations_and_detached_metadata(tmp_path):
         ("unknown_manifest_field", "plugin.json"),
         ("unknown_manifest_field", "plugin.json"),
         ("invalid_extensions", "plugin.json"),
+        ("unsupported_content", ".claude-plugin"),
+        ("unsupported_content", "SKILL.md"),
+        ("unrecognized_content", "custom"),
     ]
     [member] = inspection.skills
     assert member.name == "declared"
@@ -440,13 +444,14 @@ def test_standard_skill_names_are_not_synthesized(tmp_path):
 
 
 @pytest.mark.parametrize("format", ["agent-plugins", "claude-code", "generic"])
-def test_zero_skill_packages_do_not_parse_or_execute_other_components(tmp_path, format):
+def test_mcp_only_packages_do_not_execute_other_components(tmp_path, format):
     metadata = {"name": "plugin"}
     if format == "agent-plugins":
         write_manifest(tmp_path, {"$schema": PLUGIN_SCHEMA, **metadata})
     elif format == "claude-code":
         write_manifest(tmp_path, metadata, ".claude-plugin/plugin.json")
-    (tmp_path / "mcp.json").write_text("MCP discovery is a later inspection phase")
+    config = {"type": "stdio", "command": "node", "args": ["${PLUGIN_ROOT}/server.js"]}
+    write_manifest(tmp_path, {"$schema": MCP_SCHEMA, "mcpServers": {"tool": config}}, "mcp.json")
     (tmp_path / ".mcp.json").write_text('{"command":"do-not-execute"}')
     original_digest = compute_tree_digest(tmp_path)
 
@@ -463,7 +468,9 @@ def test_zero_skill_packages_do_not_parse_or_execute_other_components(tmp_path, 
     download.assert_not_called()
     assert inspection.preview.detected_format == format
     assert inspection.preview.skills == []
-    assert inspection.preview.mcp_servers == {}
+    assert list(inspection.preview.mcp_servers) == ["tool"]
+    assert inspection.preview.mcp_servers["tool"].client_config == config
+    assert inspection.preview.mcp_servers["tool"].id is None
     assert inspection.skills == []
     assert compute_tree_digest(tmp_path) == original_digest
 
