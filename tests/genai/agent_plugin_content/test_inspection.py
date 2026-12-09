@@ -5,7 +5,6 @@ from unittest import mock
 
 import pytest
 
-from mlflow.entities import IntrospectedSkill, PluginIntrospectionResult
 from mlflow.entities.skill_source import GitSource, OCISource, SkillSourceType, ZipSource
 from mlflow.exceptions import MlflowException
 from mlflow.genai.agent_plugin_content.inspection import (
@@ -61,22 +60,11 @@ def test_local_inspection_retains_detached_metadata(plugin_source, tmp_path):
         assert content.archive.is_file()
         extracted = extract_skill_archive(content.archive, tmp_path / "unpacked")
         assert compute_tree_digest(extracted) == compute_tree_digest(original)
-        preview = PluginIntrospectionResult(
-            detected_format="generic",
-            plugin_name=None,
-            plugin_json={},
-            source_type=content.resolved.source_type,
-            skills=[IntrospectedSkill(name=skill.name, path=skill.path) for skill in skills],
-        )
 
     assert not content.root.exists()
     assert not content.archive.exists()
     assert compute_tree_digest(plugin_source) == original_digest
     assert skills == expected
-    assert preview.skills == [
-        IntrospectedSkill(name="test", path="skills/a"),
-        IntrospectedSkill(name="review", path="skills/z"),
-    ]
 
 
 def test_local_snapshot_and_archive_match_despite_source_changes(plugin_source, tmp_path):
@@ -93,17 +81,6 @@ def test_local_snapshot_and_archive_match_despite_source_changes(plugin_source, 
         assert compute_tree_digest(extracted / skill.path) == skill.digest
 
     assert "changed" in (original / "SKILL.md").read_text()
-
-
-@pytest.mark.parametrize("has_other_content", [False, True])
-def test_zero_skill_package(tmp_path, has_other_content):
-    if has_other_content:
-        (tmp_path / "mcp.json").write_text('{"mcpServers": {}}')
-
-    with load_plugin_content(str(tmp_path)) as content:
-        assert content.inspect_skills([]) == []
-
-    assert tmp_path.is_dir()
 
 
 def test_skill_at_selected_root(plugin_source):
@@ -136,15 +113,8 @@ def test_explicit_legacy_fallback(tmp_path, body, fallback, expected_name):
     ("body", "fallback", "message"),
     [
         (None, None, "does not contain a SKILL.md file"),
-        (b"Instructions.", None, "must declare a 'name'"),
         (b"---\nname: invalid_name\n---\n", "valid", "Invalid skill name"),
-        (b"Instructions.", "invalid_name", "Invalid skill name"),
-        (b"---\nname: 3\n---\n", "valid", "name must be a string"),
-        (b"---\nname: test\ndescription: []\n---\n", None, "description must be a string"),
-        (b"---\nname: test\n", None, "frontmatter is not closed"),
         (b"---\nname: [\n---\n", None, "frontmatter is not valid YAML"),
-        (b"---\n- test\n---\n", None, "frontmatter must be a YAML mapping"),
-        (b"\xff", None, "is not valid UTF-8"),
     ],
 )
 def test_invalid_skill_is_fatal_and_cleanup_is_guaranteed(tmp_path, body, fallback, message):

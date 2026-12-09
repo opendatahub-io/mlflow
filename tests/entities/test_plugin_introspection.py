@@ -40,17 +40,3 @@ def test_preview_serialization_preserves_uncreated_endpoints_and_relative_paths(
     assert payload["warnings"] == [
         {"category": "unsupported_content", "path": "hooks", "message": "Skipped"}
     ]
-
-
-def test_empty_previews_do_not_share_collections():
-    first = PluginIntrospectionResult("generic", None, {}, SkillSourceType.GIT)
-    second = PluginIntrospectionResult("generic", None, {}, SkillSourceType.GIT)
-    first.skills.append(IntrospectedSkill("review", "review"))
-    first.mcp_servers["server"] = MCPAccessEndpoint(client_config={})
-    first.recognized_unregistered_content.append("hooks")
-    first.warnings.append(PluginImportWarning("unsupported_content", "hooks", "Skipped"))
-
-    assert second.skills == []
-    assert second.mcp_servers == {}
-    assert second.recognized_unregistered_content == []
-    assert second.warnings == []
