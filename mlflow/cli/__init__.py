@@ -1408,6 +1408,14 @@ try:
 except ImportError:
     pass
 
+# Add Agent Plugins CLI commands
+try:
+    from mlflow.cli import agent_plugins
+
+    cli.add_command(agent_plugins.commands)
+except ImportError:
+    pass
+
 # Add AI commands CLI
 cli.add_command(ai_commands.commands)
 
