@@ -267,6 +267,23 @@ def test_claude_unicode_paths_match_materialized_tree(tmp_path, snapshot, skill_
     assert preview.skills == [IntrospectedSkill("review", actual_path.as_posix())]
 
 
+@pytest.mark.parametrize("forms", [("NFC", "NFD"), ("NFD", "NFC")])
+def test_claude_unicode_path_rejects_ambiguous_matches(tmp_path, forms):
+    write_skill(tmp_path, "café", "review")
+    write_manifest(tmp_path, {"name": "claude", "skills": "./café"}, ".claude-plugin/plugin.json")
+    content = PluginContent(
+        root=tmp_path,
+        resolved=ResolvedSource(SkillSourceType.MLFLOW, "mlflow-artifacts:/external/plugin"),
+    )
+    # Simulate distinct entries on filesystems that collapse Unicode-equivalent names.
+    entries = [tmp_path / unicodedata.normalize(form, "café") for form in forms]
+    with mock.patch.object(Path, "iterdir", autospec=True, return_value=iter(entries)) as listing:
+        with pytest.raises(MlflowException, match="skills path .* is ambiguous"):
+            inspect_plugin(content)
+
+    listing.assert_called_once_with(tmp_path.resolve())
+
+
 def test_claude_unicode_path_does_not_follow_links(tmp_path):
     package = tmp_path / "plugin"
     outside = tmp_path / "outside"
