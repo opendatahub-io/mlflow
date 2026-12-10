@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.metadata
 import pathlib
+import subprocess
 import sys
 import sysconfig
 from collections.abc import Callable, Iterable, Mapping
@@ -23,6 +24,15 @@ EXPECTED_ENTRY_POINTS = (
     ("mlflow.workspace_provider", "kubernetes"),
     ("mlflow.app", "kubernetes-auth"),
 )
+IMPORT_ORIGIN_PROBE = """
+import importlib.util
+import pathlib
+
+spec = importlib.util.find_spec("mlflow")
+if spec is None or spec.origin is None:
+    raise SystemExit("mlflow is not importable")
+print(pathlib.Path(spec.origin).resolve())
+"""
 
 
 def _emit(message: str) -> None:
@@ -67,12 +77,21 @@ def verify_entry_points() -> int:
 
 
 def verify_import_path() -> int:
-    import mlflow
-
     site_packages = pathlib.Path(sysconfig.get_paths()["purelib"]).resolve()
-    mlflow_file = pathlib.Path(mlflow.__file__).resolve()
+    runtime_dir = pathlib.Path.cwd()
+    completed = subprocess.run(
+        [sys.executable, "-c", IMPORT_ORIGIN_PROBE],
+        cwd=runtime_dir,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if completed.returncode != 0:
+        detail = completed.stderr.strip() or completed.stdout.strip() or "no diagnostics"
+        return _fail(f"could not resolve the runtime mlflow import from {runtime_dir}: {detail}")
+    mlflow_file = pathlib.Path(completed.stdout.strip()).resolve()
     if site_packages not in mlflow_file.parents:
-        return _fail(f"mlflow imported from {mlflow_file}, outside {site_packages}")
+        return _fail(f"runtime mlflow import resolves to {mlflow_file}, outside {site_packages}")
     if pathlib.Path("/app/mlflow").exists():
         return _fail(
             "the working directory contains an mlflow package that can shadow site-packages"
@@ -102,7 +121,7 @@ def main() -> int:
     if conflicts := version_conflicts(versions):
         return _fail(conflicts[0])
 
-    for verify in (verify_entry_points, verify_import_path, verify_ui_assets):
+    for verify in (verify_import_path, verify_entry_points, verify_ui_assets):
         if result := verify():
             return result
 
