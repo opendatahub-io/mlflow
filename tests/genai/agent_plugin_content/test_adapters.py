@@ -1,5 +1,7 @@
 import json
 import re
+import unicodedata
+from contextlib import nullcontext
 from dataclasses import asdict
 from pathlib import Path
 from unittest import mock
@@ -11,10 +13,11 @@ from mlflow.entities import IntrospectedSkill
 from mlflow.entities.skill_source import GitSource, SkillSourceType
 from mlflow.exceptions import MlflowException
 from mlflow.genai.agent_plugin_content.adapters import inspect_plugin
-from mlflow.genai.agent_plugin_content.inspection import load_plugin_content
+from mlflow.genai.agent_plugin_content.inspection import PluginContent, load_plugin_content
 from mlflow.genai.agent_plugin_content.mcp import MCP_SCHEMA
 from mlflow.genai.agent_plugin_content.validation import PLUGIN_SCHEMA
 from mlflow.genai.skill_content.digest import compute_tree_digest
+from mlflow.genai.skill_content.sources import ResolvedSource
 
 
 def write_manifest(root, manifest, path="plugin.json"):
@@ -234,6 +237,51 @@ def test_claude_custom_paths_are_additive_and_deduplicated(tmp_path):
         IntrospectedSkill("declared", "extra/direct"),
         IntrospectedSkill("default", "skills/default"),
     ]
+
+
+@pytest.mark.parametrize("snapshot", [False, True])
+@pytest.mark.parametrize("skill_path", ["skills/café", "équipe/café"])
+def test_claude_unicode_paths_match_materialized_tree(tmp_path, snapshot, skill_path):
+    declared_paths = [unicodedata.normalize(form, skill_path) for form in ("NFD", "NFC")]
+    write_skill(tmp_path, declared_paths[0], "review")
+    write_manifest(
+        tmp_path,
+        {"name": "claude", "skills": [f"./{path}" for path in declared_paths]},
+        ".claude-plugin/plugin.json",
+    )
+    context = (
+        load_plugin_content(str(tmp_path))
+        if snapshot
+        else nullcontext(
+            PluginContent(
+                root=tmp_path,
+                resolved=ResolvedSource(SkillSourceType.GIT, "https://example.com/plugin.git"),
+            )
+        )
+    )
+
+    with context as content:
+        actual_path = next(content.root.rglob("SKILL.md")).parent.relative_to(content.root)
+        preview = inspect_plugin(content).preview
+
+    assert preview.skills == [IntrospectedSkill("review", actual_path.as_posix())]
+
+
+def test_claude_unicode_path_does_not_follow_links(tmp_path):
+    package = tmp_path / "plugin"
+    outside = tmp_path / "outside"
+    write_skill(outside, "review", "review")
+    write_manifest(
+        package,
+        {"name": "claude", "skills": f"./{unicodedata.normalize('NFD', 'équipe')}/review"},
+        ".claude-plugin/plugin.json",
+    )
+
+    with load_plugin_content(str(package)) as content:
+        # Add the link after acquisition to exercise the adapter's containment check.
+        (content.root / "équipe").symlink_to(outside, target_is_directory=True)
+        with pytest.raises(MlflowException, match="symbolic link"):
+            inspect_plugin(content)
 
 
 @pytest.mark.parametrize("paths", ["./extra", ["./extra/"], []])

@@ -121,6 +121,21 @@ def test_sdk_cli_equivalence_and_read_only_preview(plugin_source, monkeypatch, d
     assert compute_tree_digest(plugin_source) == original_digest
 
 
+def test_env_file_notice_does_not_break_json_output(plugin_source, tmp_path):
+    env_file = tmp_path / "settings.env"
+    env_file.write_text("# Preview settings\n")
+    source = str(plugin_source / "packages/plugin")
+
+    result = CliRunner().invoke(
+        cli, ["--env-file", str(env_file), "agent-plugins", "introspect", "--source", source]
+    )
+    preview = introspect_agent_plugin(source=source)
+
+    assert result.exit_code == 0
+    assert json.loads(result.stdout) == json.loads(json.dumps(asdict(preview)))
+    assert result.stderr == f"Loaded environment variables from: {env_file}\n"
+
+
 @pytest.mark.parametrize("mcp_contents", [None, "malformed", "valid"])
 def test_zero_skill_preview_succeeds(tmp_path, mcp_contents):
     if mcp_contents is not None:

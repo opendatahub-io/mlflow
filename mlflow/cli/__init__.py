@@ -88,7 +88,7 @@ def _load_env_file(ctx: click.Context, param: click.Parameter, value: str | None
         load_dotenv(env_path, override=False)
 
         # Log that we've loaded the env file (using click.echo for CLI output)
-        click.echo(f"Loaded environment variables from: {value}")
+        click.echo(f"Loaded environment variables from: {value}", err=True)
 
     return value
 
