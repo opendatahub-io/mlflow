@@ -1,12 +1,11 @@
 """Artifact preparation for the transactional Agent Plugin import API."""
 
 import json
-import re
 import tempfile
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from mlflow.exceptions import MlflowException
+from mlflow.genai.agent_plugin_content.validation import get_agent_plugin_schema_version
 from mlflow.genai.skill_content.archive import (
     MAX_ARCHIVE_ENTRIES,
     extract_skill_archive,
@@ -192,23 +191,7 @@ def _validate_package_tree(tree, manifest, members):
             raise MlflowException.invalid_parameter_value(
                 "Package plugin.json requires a non-empty '$schema' string."
             )
-        try:
-            schema_url = urlsplit(schema) if schema is not None else None
-        except ValueError:
-            raise MlflowException.invalid_parameter_value(
-                "Package plugin.json contains an invalid schema URL."
-            ) from None
-        if (
-            schema_url is not None
-            and schema_url.scheme in {"http", "https"}
-            and schema_url.hostname == "agent-plugins.org"
-            and re.fullmatch(r"/schemas/[^/]+/plugin\.schema\.json", schema_url.path)
-        ):
-            if schema_url.fragment:
-                raise MlflowException.invalid_parameter_value(
-                    "Package plugin.json must identify the root Agent Plugins schema "
-                    "without a nonempty fragment."
-                )
+        if get_agent_plugin_schema_version(schema) is not None:
             canonical = _validate_manifest(
                 manifest["name"],
                 stored,

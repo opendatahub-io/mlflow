@@ -74,6 +74,11 @@ from mlflow.entities.mcp_server_version import ConnectOptionSettings, MCPServerV
 from mlflow.entities.metric import Metric
 from mlflow.entities.model_registry import Prompt
 from mlflow.entities.param import Param
+from mlflow.entities.plugin_introspection import (
+    IntrospectedSkill,
+    PluginImportWarning,
+    PluginIntrospectionResult,
+)
 from mlflow.entities.run import Run
 from mlflow.entities.run_data import RunData
 from mlflow.entities.run_info import RunInfo
@@ -233,6 +238,9 @@ __all__ = [
     "ZipSource",
     "AgentPlugin",
     "AgentPluginVersion",
+    "PluginImportWarning",
+    "IntrospectedSkill",
+    "PluginIntrospectionResult",
 ]
 
 

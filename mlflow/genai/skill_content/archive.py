@@ -4,6 +4,7 @@ import gzip
 import os
 import stat
 import tarfile
+import unicodedata
 import zipfile
 import zlib
 from contextlib import contextmanager
@@ -13,6 +14,7 @@ from typing import IO, Iterator
 from mlflow.environment_variables import MLFLOW_SKILL_CONTENT_MAX_DECOMPRESSED_SIZE
 from mlflow.genai.skill_content.errors import content_unreadable, display_path, invalid_content
 from mlflow.genai.skill_content.paths import (
+    TreeFile,
     TreeLayout,
     assert_regular_tree,
     canonical_relative_path,
@@ -177,21 +179,56 @@ def _write_entry(
 # --- gzip tar ---------------------------------------------------------------------------------
 
 
-def package_skill_tree(root: str | os.PathLike[str], output: str | os.PathLike[str]) -> Path:
+def _empty_directories(root: Path, files: list[TreeFile]) -> list[str]:
+    assert_regular_tree(root)
+    layout = TreeLayout()
+    for entry in files:
+        relative = entry.local_path.relative_to(root).as_posix()
+        layout.add(relative, relative, is_dir=False)
+
+    def onerror(error):
+        raise content_unreadable(error.filename, error)
+
+    directories = []
+    for dirpath, dirnames, filenames in os.walk(root, onerror=onerror, followlinks=False):
+        directory = Path(dirpath)
+        if directory != root and not dirnames and not filenames:
+            relative = directory.relative_to(root).as_posix()
+            layout.add(canonical_relative_path(relative), relative, is_dir=True)
+            directories.append(unicodedata.normalize("NFC", relative))
+    return sorted(directories)
+
+
+def package_skill_tree(
+    root: str | os.PathLike[str],
+    output: str | os.PathLike[str],
+    *,
+    include_empty_dirs: bool = False,
+) -> Path:
     """
     Package the regular files under ``root`` as a reproducible gzip-compressed tar archive.
 
     The archive contains exactly the tree that ``compute_tree_digest`` hashes: the same file
     set in the same canonical order, with timestamps, ownership, and permissions normalized so
     identical content produces byte-identical archives on every platform.
+
+    ``include_empty_dirs`` preserves empty directories from a regular tree as well.
+    Plugin format discovery can depend on directory existence even when no file is
+    present. Empty directories do not contribute to the content digest.
     """
     files = collect_tree(root)
+    directories = _empty_directories(Path(root), files) if include_empty_dirs else []
     output_path = Path(output)
     with (
         open(output_path, "wb") as raw,
         gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as gz,
         tarfile.open(fileobj=gz, mode="w", format=tarfile.PAX_FORMAT) as tar,
     ):
+        for relative in directories:
+            info = tarfile.TarInfo(name=relative)
+            info.type = tarfile.DIRTYPE
+            info.mode = 0o755
+            tar.addfile(info)
         for entry in files:
             info = tarfile.TarInfo(name=entry.path)
             info.size = entry.size

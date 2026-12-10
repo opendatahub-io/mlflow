@@ -7,7 +7,6 @@ Inline endpoints still need IDs assigned by that transaction. Endpoint configura
 validated at registration time; it is not an immutable snapshot for future pulls.
 """
 
-import json
 import logging
 from copy import deepcopy
 from dataclasses import dataclass, replace
@@ -27,8 +26,13 @@ from mlflow.entities.skill_source import (
     ZipSource,
 )
 from mlflow.exceptions import MlflowException
+from mlflow.genai.agent_plugin_content.validation import (
+    PLUGIN_SCHEMA,
+    validate_plugin_manifest,
+    validate_stdio_paths,
+)
 from mlflow.genai.skill_content.fetchers.oci import parse_image_reference
-from mlflow.genai.skill_content.paths import canonical_relative_path, normalize_subpath
+from mlflow.genai.skill_content.paths import normalize_subpath
 from mlflow.genai.skill_content.sources import (
     MAX_SOURCE_FIELD_LENGTH,
     ResolvedSource,
@@ -59,7 +63,6 @@ from mlflow.utils.validation import (
 )
 
 _logger = logging.getLogger(__name__)
-_PLUGIN_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
 
 
 @dataclass(frozen=True)
@@ -99,51 +102,13 @@ def _validate_manifest(name, plugin_json, version, *, packaged, path_name, path_
     if plugin_json is None:
         if packaged or version is None:
             raise _invalid("A manifest is required unless assembling with an explicit version.")
-        plugin_json = {"$schema": _PLUGIN_SCHEMA, "name": name}
-    if not isinstance(plugin_json, dict):
-        raise _invalid("plugin_json must be an object.")
-    try:
-        manifest = json.loads(json.dumps(plugin_json, allow_nan=False))
-    except (TypeError, ValueError, OverflowError, RecursionError):
-        raise _invalid("plugin_json must contain JSON-compatible values.") from None
-    # JSON encoding silently stringifies object keys and converts tuples to lists.
-    # Reject these inputs so canonical metadata does not change when it is persisted.
-    pending = [plugin_json]
-    while pending:
-        value = pending.pop()
-        if isinstance(value, dict):
-            if any(not isinstance(key, str) for key in value):
-                raise _invalid("plugin_json object keys must be strings.")
-            pending.extend(value.values())
-        elif isinstance(value, list):
-            pending.extend(value)
-        elif value is not None and not isinstance(value, (str, int, float, bool)):
-            raise _invalid("plugin_json must contain JSON values, including lists for arrays.")
-    if not isinstance(manifest.get("$schema"), str) or not manifest["$schema"].strip():
-        raise _invalid("plugin_json requires a non-empty '$schema' string.")
-    if not isinstance(manifest.get("name"), str):
-        raise _invalid("plugin_json.name must be a string.")
-    _validate_agent_plugin_name(manifest["name"])
+        plugin_json = {"$schema": PLUGIN_SCHEMA, "name": name}
+    manifest, warnings = validate_plugin_manifest(plugin_json)
     if manifest["name"] != name:
         raise _invalid("Request and manifest plugin names must match.")
-    for key in ("description", "homepage", "repository", "license"):
-        if key in manifest and not isinstance(manifest[key], str):
-            raise _invalid(f"plugin_json.{key} must be a string.")
-    if "author" in manifest:
-        author = manifest["author"]
-        if not isinstance(author, dict) or any(
-            key in author and not isinstance(author[key], str) for key in ("name", "email", "url")
-        ):
-            raise _invalid(
-                "plugin_json.author must be an object with string name/email/url fields."
-            )
-    if "keywords" in manifest and (
-        not isinstance(manifest["keywords"], list)
-        or any(not isinstance(keyword, str) for keyword in manifest["keywords"])
-    ):
-        raise _invalid("plugin_json.keywords must be a list of strings.")
-    if "extensions" in manifest and not isinstance(manifest["extensions"], dict):
-        _logger.warning("Preserving non-object plugin_json.extensions without interpreting it.")
+    for warning in warnings:
+        if warning.category == "invalid_extensions":
+            _logger.warning(warning.message)
     versions = [
         normalize_semver(value, param_name=label)
         for label, value in (
@@ -153,8 +118,6 @@ def _validate_manifest(name, plugin_json, version, *, packaged, path_name, path_
         )
         if value is not None
     ]
-    if "version" in manifest and manifest["version"] is None:
-        raise _invalid("plugin_json.version must be a string.")
     if version is None and "version" not in manifest:
         raise _invalid("A version must be supplied in the request or manifest.")
     if len(set(versions)) != 1:
@@ -392,30 +355,9 @@ def _resolve_server(store, session, workspace, endpoint):
 
 
 def _validate_stdio_context(config, server_version, *, packaged):
+    validate_stdio_paths(config)
     command = config["command"]
-    if any(placeholder in command for placeholder in ("${PLUGIN_ROOT}", "${PLUGIN_DATA}")):
-        raise _invalid("Stdio command must be a bare executable or ./ plugin-relative path.")
     cwd = config.get("cwd", "")
-    for value in (command, cwd):
-        for prefix in ("./", "${PLUGIN_ROOT}/", "${PLUGIN_DATA}/"):
-            if value.startswith(prefix):
-                try:
-                    parts = value.removeprefix(prefix).split("/")
-                    # Keep portable path spelling checks, but permit contained dot segments.
-                    canonical_relative_path("/".join(p for p in parts if p not in {".", ".."}))
-                    depth = 0
-                    for part in parts:
-                        if part == "..":
-                            depth -= 1
-                        elif part not in {"", "."}:
-                            depth += 1
-                        if depth < 0:
-                            raise _invalid("Path escapes its declared root.")
-                except MlflowException:
-                    raise _invalid(
-                        "Stdio command/cwd must stay within its declared root."
-                    ) from None
-                break
     plugin_relative = command.startswith("./") or cwd.startswith(("./", "${PLUGIN_ROOT}"))
     # Arguments and environment values are opaque except for the defined root placeholder.
     strings = [*config.get("args", []), *config.get("env", {}).values()]

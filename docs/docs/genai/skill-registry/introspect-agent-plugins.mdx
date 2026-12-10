@@ -1,0 +1,96 @@
+---
+title: Preview Agent Plugins
+description: Inspect local or remote Agent Plugin packages before importing them.
+---
+
+# Preview Agent Plugins
+
+Use `mlflow.genai.introspect_agent_plugin()` or `mlflow agent-plugins introspect` to see the manifest, Skills, and MCP configurations discovered in a package. Preview does not create registry records, allocate endpoint IDs, or upload artifacts. Local preview does not require a tracking server.
+
+## Inspect a package
+
+```python
+import mlflow
+
+preview = mlflow.genai.introspect_agent_plugin(source="./review-tools")
+print(preview.detected_format, preview.plugin_name, preview.source_type)
+
+for skill in preview.skills:
+    print(skill.name, skill.path)
+
+for warning in preview.warnings:
+    print(warning.category, warning.path, warning.message)
+```
+
+The CLI calls the same inspection API and prints the complete result as JSON:
+
+```bash
+mlflow agent-plugins introspect --source ./review-tools
+```
+
+Both interfaces require an explicit source. To select a package inside a larger directory, pass `subpath="packages/review-tools"` in Python or `--subpath packages/review-tools` on the CLI. Discovery starts at that selected directory, and returned Skill paths are relative to it.
+
+## Supported sources
+
+| Source                    | Python example                                                                      | CLI example                                                            |
+| ------------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Local directory           | `source="./review-tools"`                                                           | `--source ./review-tools`                                              |
+| Git                       | `source=GitSource("https://github.com/acme/tools.git", ref="v1", subpath="plugin")` | `--source https://github.com/acme/tools.git --ref v1 --subpath plugin` |
+| OCI image                 | `source=OCISource("ghcr.io/acme/tools:v1", subpath="plugin")`                       | `--source oci://ghcr.io/acme/tools:v1 --subpath plugin`                |
+| Public ZIP                | `source=ZipSource("https://example.com/tools.zip", subpath="plugin")`               | `--source https://example.com/tools.zip --subpath plugin`              |
+| Existing MLflow artifacts | `source="mlflow-artifacts:/external/tools", subpath="plugin"`                       | `--source mlflow-artifacts:/external/tools --subpath plugin`           |
+
+Import `GitSource`, `OCISource`, and `ZipSource` from `mlflow.entities`. With typed sources, set selectors on the source object; do not also pass `ref` or `subpath` to `introspect_agent_plugin`. For plain strings, `ref` applies only to Git sources.
+
+Plain remote strings use source inference: for example, a `.git` URL, a `.zip` URL, or an `oci://` image. For URLs without a recognizable suffix, use a typed source in Python or `--source-type git`, `--source-type oci`, or `--source-type zip` on the CLI:
+
+```bash
+mlflow agent-plugins introspect \
+  --source https://example.com/download \
+  --source-type zip \
+  --subpath plugin
+```
+
+Remote acquisition uses your Git, OCI, or MLflow credentials. ZIP URLs must be publicly accessible. Downloads and local snapshots are temporary and are removed after inspection, including on failure. The shared `MLFLOW_SKILL_CONTENT_MAX_DECOMPRESSED_SIZE` setting bounds package content.
+
+Preview also supports existing `runs:/` and `models:/` artifact sources through the shared artifact downloader. [Submitting an existing package to the import endpoint](./import-agent-plugins.mdx#existing-mlflow-artifact-packages) has stricter URI requirements. A successful preview does not establish registry permissions, name availability, or import eligibility.
+
+## Format detection
+
+After selecting the package root, inspection applies this order:
+
+1. **Agent Plugins:** a root `plugin.json` declaring an Agent Plugins schema. Skills are immediate `skills/*/SKILL.md` children. Unknown manifest fields and newer schema versions are preserved with warnings.
+2. **Claude Code:** `.claude-plugin/plugin.json`. Shared metadata is translated into a canonical manifest. Default and explicitly declared Skill directories are discovered. Native declarations remain package content.
+3. **Generic:** recursively discover Skill roots, stopping descent at each discovered Skill. A canonical manifest is synthesized; available schema-less root manifest metadata is preserved.
+
+A malformed selected manifest fails inspection instead of falling back to another adapter. A package can have no Skills, including a package containing only MCP configurations. A generic package without an inferable name returns `plugin_name=None`; preview does not require a version. Missing identity or version information must be supplied during import.
+
+## Preview fields
+
+| Field                             | Meaning                                                                                                           |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `detected_format`                 | `agent-plugins`, `claude-code`, or `generic`.                                                                     |
+| `plugin_name`                     | Inferred package name, or `None` for an unnamed generic package.                                                  |
+| `plugin_json`                     | Canonical manifest preview, including preserved extension fields.                                                 |
+| `source_type`                     | Prospective `git`, `oci`, `zip`, or `mlflow` type. A local directory reports `mlflow` without uploading anything. |
+| `skills`                          | Discovered Skill names and paths relative to the selected root. `.` denotes a Skill at that root.                 |
+| `mcp_servers`                     | Local MCP names mapped to uncreated `MCPAccessEndpoint` objects, each with `id=None` and a `client_config`.       |
+| `recognized_unregistered_content` | Retained content paths and native declarations that are not registered as members.                                |
+| `warnings`                        | Recoverable issues, each with `category`, `path`, and `message`.                                                  |
+
+The Python result and nested preview types are available from `mlflow.entities`. The CLI's JSON representation matches `dataclasses.asdict(preview)`. Each MCP endpoint's `workspace` reflects the active client workspace or the `default` fallback. It is not assigned by a server and does not confirm workspace access. The returned metadata remains usable after temporary content has been removed. A preview is not itself an import request: import preparation also needs source and member metadata, registry identities, and versions.
+
+## MCP configurations and warnings
+
+All adapters inspect only standard root `mcp.json` for MCP membership. The file must declare `https://agent-plugins.org/schemas/1.0.0/mcp.schema.json` and contain a `mcpServers` object. Validation uses locally supported rules; inspection does not fetch schema URLs.
+
+- A malformed file, ambiguous JSON, unsupported schema, or invalid file envelope produces an `invalid_mcp_file` warning and no entries from that file.
+- An invalid individual entry produces an `invalid_mcp_entry` warning. That entry is skipped; valid siblings remain in the preview.
+- Harness-native formats such as `.mcp.json` and Claude Code's `mcpServers` declaration produce `unsupported_mcp_format` warnings and remain outside standard MCP membership.
+- Other native components and extension directories are reported as retained content. Unknown component directories produce `unrecognized_content` warnings.
+
+Components beside nested Skill directories are reported separately. Content inside a discovered Skill remains its supporting content. When the package root is itself a Skill, known native components such as root `.mcp.json` and `hooks/` are still reported; ordinary supporting directories remain quiet.
+
+Warning paths can include a JSON Pointer URI fragment, such as `mcp.json#/mcpServers/search`, to locate an entry. Invalid selected manifests, duplicate or invalid Skill names, malformed `SKILL.md` files, and unsafe filesystem paths are fatal errors. The CLI returns a nonzero exit code for these errors; recoverable warnings remain in successful JSON output.
+
+Inspection preserves valid configuration strings literally. It does not execute MCP commands, expand environment variables, substitute credentials, resolve server references, or create endpoints. Validation follows the shared endpoint rules; it does not detect arbitrary secrets embedded in free-form strings.
