@@ -32,13 +32,17 @@ image_tag_prefix=$(printf '%s' "$image_profile" | jq -r '.tag_prefix')
 
 image="${image_repository}:${image_tag_prefix}${HEAD_SHA}"
 
+KONFLUX_POLL_SECONDS=30
+KONFLUX_WAIT_ATTEMPTS=200
+KONFLUX_WAIT_MINUTES=$((KONFLUX_WAIT_ATTEMPTS * KONFLUX_POLL_SECONDS / 60))
+
 wait_for_konflux() {
     local status=pending conclusion="" response result i
-    for i in $(seq 1 120); do
+    for i in $(seq 1 "$KONFLUX_WAIT_ATTEMPTS"); do
         if ! response=$(timeout 15 gh api --paginate --slurp \
             "repos/${REPO}/commits/${HEAD_SHA}/check-runs?per_page=100" 2>/dev/null); then
-            printf 'Konflux check API failed; retrying (%s/120)\n' "$i"
-            sleep 30
+            printf 'Konflux check API failed; retrying (%s/%s)\n' "$i" "$KONFLUX_WAIT_ATTEMPTS"
+            sleep "$KONFLUX_POLL_SECONDS"
             continue
         fi
         result=$(printf '%s' "$response" | jq -c --arg name "$KONFLUX_CHECK_NAME" '
@@ -49,16 +53,17 @@ wait_for_konflux() {
         status=$(printf '%s' "$result" | jq -r '.status // "pending"')
         conclusion=$(printf '%s' "$result" | jq -r '.conclusion // ""')
         if [[ "$status" == "completed" && "$conclusion" == "success" ]]; then
-            printf 'Konflux build succeeded after %ss\n' "$((i * 30))"
+            printf 'Konflux build succeeded after %ss\n' "$((i * KONFLUX_POLL_SECONDS))"
             return 0
         fi
         if [[ "$status" == "completed" && "$conclusion" != "success" ]]; then
             fail "Konflux build completed with conclusion: $conclusion"
         fi
-        printf 'Konflux build: status=%s, retrying in 30s (%s/120)\n' "$status" "$i"
-        sleep 30
+        printf 'Konflux build: status=%s, retrying in %ss (%s/%s)\n' \
+            "$status" "$KONFLUX_POLL_SECONDS" "$i" "$KONFLUX_WAIT_ATTEMPTS"
+        sleep "$KONFLUX_POLL_SECONDS"
     done
-    fail "Konflux build did not complete within 60 minutes"
+    fail "Konflux build did not complete within ${KONFLUX_WAIT_MINUTES} minutes"
 }
 
 wait_for_konflux

@@ -155,7 +155,7 @@ jobs:
     needs: [check-skip, static-contract]
     if: needs.check-skip.result == 'success' && needs.check-skip.outputs.should-skip == 'false' && github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 120
     permissions:
       contents: read
       checks: read
