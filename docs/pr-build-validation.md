@@ -152,6 +152,13 @@ distribution, version, entry-point and UI checks live in
 
 The digest is resolved dynamically; it is never hardcoded in the repository.
 
+The job polls the Konflux check for up to 100 minutes (`KONFLUX_WAIT_ATTEMPTS`
+x `KONFLUX_POLL_SECONDS` in `scripts/validate-konflux-image.sh`) with a
+120-minute job cap. The four-platform hermetic PipelineRun has taken between
+roughly 50 and 90 minutes on this repository, so a shorter window fails
+otherwise successful builds. Once the check has completed, a re-run of the job
+reuses the published image and resolves the digest immediately.
+
 ## What this cannot catch
 
 - `arm64`, `ppc64le` and `s390x` execution. The workflow checks the Tekton
@@ -194,7 +201,8 @@ so they do not justify making `summary` a required check by themselves.
   buildah tasks is a warning, not a local-build claim. The fix belongs in
   `odh-konflux-central` and the warning names that follow-up.
 - The Yarn Berry prefetch has hung or timed out under memory pressure. The
-  Yarn job has a 30-minute timeout, the image job has 60 minutes, and the
+  Yarn job has a 30-minute timeout, the local image job has 60 minutes, the
+  published-image job waits up to 100 minutes with a 120-minute cap, and the
   PipelineRun's 6 GiB prefetch guard is checked as a warning. This preflight
   proves the lock/input path, not the central prefetch runtime.
 - MLflow operator readiness and `DataScienceCluster` convergence are outside
