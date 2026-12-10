@@ -205,6 +205,20 @@ def test_evaluation_dataset_name_in_filter():
     ]
 
 
+@pytest.mark.parametrize(
+    ("filter_string", "comparator", "value"),
+    [
+        ("name in ('dataset-a', 'dataset-b')", "IN", ("dataset-a", "dataset-b")),
+        ("name like 'dataset-%'", "LIKE", "dataset-%"),
+        ("name ilike 'DATASET-%'", "ILIKE", "DATASET-%"),
+    ],
+)
+def test_evaluation_dataset_filter_normalizes_comparator_case(filter_string, comparator, value):
+    assert SearchEvaluationDatasetsUtils.parse_search_filter(filter_string) == [
+        {"type": "attribute", "key": "name", "comparator": comparator, "value": value}
+    ]
+
+
 @pytest.mark.parametrize("comparator", ["=", "!=", "LIKE", "ILIKE"])
 @pytest.mark.parametrize("names", ["('dataset-a')", "('dataset-a', 'dataset-b')"])
 def test_evaluation_dataset_name_list_requires_in(comparator, names):
@@ -370,6 +384,48 @@ def test_span_filter_quote_escaping(field, comparator, literal, expected):
 def test_span_filter_list_quote_escaping(field, comparator, literal, expected):
     assert SearchTraceUtils.parse_search_filter(f"span.{field} {comparator} {literal}") == [
         {"type": "span", "key": field, "comparator": comparator, "value": expected}
+    ]
+
+
+@pytest.mark.parametrize(
+    "filter_string",
+    [
+        "span.attributes.`gen_ai.request.model` = 'gpt-4o'",
+        "span.attributes.`gen_ai.request.model` != 'gpt-4o'",
+        "span.attributes.`gen_ai.request.model` IN ('gpt-4o')",
+        "span.attributes.`gen_ai.request.model` NOT IN ('gpt-4o')",
+    ],
+)
+def test_span_attribute_filter_rejects_unsupported_comparators(filter_string):
+    with pytest.raises(
+        MlflowException,
+        match=r"comparator '(=|!=|IN|NOT IN)' is not supported\. "
+        r"Supported comparators for span\.attributes\.<key>: ILIKE, LIKE, RLIKE\.",
+    ) as e:
+        SearchTraceUtils.parse_search_filter(filter_string)
+    assert e.value.error_code == "INVALID_PARAMETER_VALUE"
+
+
+@pytest.mark.parametrize("comparator", ["LIKE", "ILIKE", "RLIKE", "like", "ilike", "rlike"])
+def test_span_attribute_filter_accepts_pattern_comparators(comparator):
+    assert SearchTraceUtils.parse_search_filter(f"span.attributes.model {comparator} 'gpt%'") == [
+        {"type": "span", "key": "attributes.model", "comparator": comparator, "value": "gpt%"}
+    ]
+
+
+@pytest.mark.parametrize(
+    ("field", "filter_suffix", "comparator", "value"),
+    [
+        ("name", "= 'a'", "=", "a"),
+        ("name", "in ('a', 'b')", "in", ("a", "b")),
+        ("type", "like 'L%'", "like", "L%"),
+        ("status", "ilike 'ok'", "ilike", "ok"),
+        ("status", "rlike '^O'", "rlike", "^O"),
+    ],
+)
+def test_span_filter_accepts_lowercase_comparators(field, filter_suffix, comparator, value):
+    assert SearchTraceUtils.parse_search_filter(f"span.{field} {filter_suffix}") == [
+        {"type": "span", "key": field, "comparator": comparator, "value": value}
     ]
 
 
@@ -564,6 +620,41 @@ def test_bad_comparators(entity_type, bad_comparators, key, entity_value):
         bad_filter = f"{entity_type}.{key} {bad_comparator} {entity_value}"
         with pytest.raises(MlflowException, match="Invalid comparator"):
             SearchUtils.filter([run], bad_filter)
+
+
+@pytest.mark.parametrize(
+    ("search_utils", "filter_string"),
+    [
+        (SearchUtils, "params.p IN ('a', 'b')"),
+        (SearchUtils, "params.p NOT IN ('a')"),
+        (SearchUtils, "tags.t IN ('a', 'b')"),
+        (SearchUtils, "metrics.m IN (1, 2)"),
+        (SearchUtils, "params.p in ('a')"),
+        (SearchExperimentsUtils, "tags.t IN ('a', 'b')"),
+        (SearchModelUtils, "tags.t IN ('a', 'b')"),
+        (SearchModelVersionUtils, "tags.t IN ('a', 'b')"),
+    ],
+)
+def test_in_comparator_rejected_for_unsupported_entity_types(search_utils, filter_string):
+    with pytest.raises(
+        MlflowException, match=r"^Invalid comparator '(NOT )?IN' not one of '\{.*\}'$"
+    ):
+        search_utils.parse_search_filter(filter_string)
+
+
+def test_invalid_comparator_message_lists_allowed_comparators():
+    with pytest.raises(
+        MlflowException,
+        match=r"^Invalid comparator 'IN' not one of '\{.*\}'$",
+    ) as exc:
+        SearchUtils.is_numeric_attribute("attribute", "start_time", "IN")
+    assert "LIKE" not in str(exc.value)
+
+    with pytest.raises(
+        MlflowException,
+        match=r"^Invalid comparator '>' not one of '\{.*\}'$",
+    ):
+        SearchUtils.is_dataset("dataset", ">")
 
 
 @pytest.mark.parametrize(
@@ -986,6 +1077,10 @@ def test_invalid_order_by_search_registered_models(order_by, error_message):
         (None, 2, [0, 1], {"offset": 2}),
         (None, 3, [0, 1, 2], None),
         (None, 5, [0, 1, 2], None),
+        (None, 0, [], {"offset": 0}),
+        ({"offset": 0}, 1, [0], {"offset": 1}),
+        ({"offset": 0}, 3, [0, 1, 2], None),
+        ({"offset": 0}, 0, [], {"offset": 0}),
         ({"offset": 1}, 1, [1], {"offset": 2}),
         ({"offset": 1}, 2, [1, 2], None),
         ({"offset": 1}, 3, [1, 2], None),
@@ -1059,6 +1154,11 @@ def test_pagination(page_token, max_results, matching_runs, expected_next_page_t
         (base64.b64encode(json.dumps({}).encode("utf-8")), "Invalid page token"),
         (base64.b64encode(json.dumps({"offset": "a"}).encode("utf-8")), "Invalid page token"),
         (base64.b64encode(json.dumps({"offsoot": 7}).encode("utf-8")), "Invalid page token"),
+        (base64.b64encode(json.dumps({"offset": None}).encode("utf-8")), "Invalid page token"),
+        (base64.b64encode(json.dumps({"offset": ""}).encode("utf-8")), "Invalid page token"),
+        (base64.b64encode(json.dumps({"offset": []}).encode("utf-8")), "Invalid page token"),
+        (base64.b64encode(b'{"offset": 1e999}'), "Invalid page token"),
+        (base64.b64encode(b'{"offset": Infinity}'), "Invalid page token"),
         (base64.b64encode(b"not json"), "Invalid page token"),
         ("not base64", "Invalid page token"),
     ],
@@ -1234,6 +1334,11 @@ def test_sql_expression_comparison_func_binds_lists_on_mysql(comparator):
     assert "binary(" in _mysql_sql(comparator, _collated_column(), ["active", "draft"])
 
 
+def test_sql_expression_comparison_func_supports_rlike_on_mysql():
+    sql = _mysql_sql("RLIKE", _collated_column(), "^Act")
+    assert "AS BINARY) REGEXP binary(" in sql
+
+
 @pytest.mark.parametrize("dialect", ["sqlite", "postgresql", "mssql"])
 @pytest.mark.parametrize("comparator", ["=", "LIKE", "ILIKE"])
 def test_sql_expression_comparison_func_delegates_on_other_dialects(dialect, comparator):
@@ -1241,3 +1346,20 @@ def test_sql_expression_comparison_func_delegates_on_other_dialects(dialect, com
     expression_func = SearchUtils.get_sql_expression_comparison_func(comparator, dialect)
     column_func = SearchUtils.get_sql_comparison_func(comparator, dialect)
     assert expression_func(column, "act%").compare(column_func(column, "act%"))
+
+
+@pytest.mark.parametrize("comparator", ["LIKE", "ILIKE"])
+def test_json_pattern_comparison_decodes_strings_with_openjson_on_mssql(comparator):
+    from sqlalchemy.dialects import mssql
+
+    from mlflow.store.tracking.dbmodels.models import SqlAssessments
+
+    func = SearchTraceUtils._get_sql_json_comparison_func(comparator, "mssql")
+    query = sa.select(SqlAssessments.trace_id).where(func(SqlAssessments.value, "go%"))
+    sql = str(query.compile(dialect=mssql.dialect()))
+    # JSON_VALUE truncates to 4000 characters (NULL in lax mode), OPENJSON doesn't
+    assert "json_value" not in sql.lower()
+    assert "openjson" in sql.lower()
+    assert "COLLATE" in sql
+    # The OPENJSON subquery is correlated with the outer assessments table
+    assert sql.count("FROM assessments") == 1
