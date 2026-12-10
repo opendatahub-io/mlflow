@@ -1,6 +1,7 @@
 """Format selection and Skill discovery on already acquired plugin content."""
 
 import os
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -100,6 +101,26 @@ def _claude_skill_paths(manifest: dict[str, Any]) -> list[str]:
     return result
 
 
+def _resolve_claude_skill_path(root: Path, relative: str) -> Path:
+    directory = resolve_contained(root, None)
+    for segment in Path(relative).parts:
+        # Snapshots use NFC names; acquired trees can retain their original spelling.
+        normalized = unicodedata.normalize("NFC", segment)
+        try:
+            name = next(
+                (
+                    child.name
+                    for child in directory.iterdir()
+                    if unicodedata.normalize("NFC", child.name) == normalized
+                ),
+                segment,
+            )
+        except OSError as e:
+            raise content_unreadable(directory.relative_to(root).as_posix(), e) from None
+        directory = resolve_contained(root, (directory / name).relative_to(root).as_posix())
+    return directory
+
+
 def _claude_skills(root: Path, manifest: dict[str, Any]) -> list[SkillCandidate]:
     name = manifest["name"]
     default = root / "skills"
@@ -108,7 +129,7 @@ def _claude_skills(root: Path, manifest: dict[str, Any]) -> list[SkillCandidate]
         if candidate := _candidate(root, root, legacy=True, plugin_name=name):
             candidates.append(candidate)
     for relative in _claude_skill_paths(manifest):
-        directory = resolve_contained(root, None if relative == "." else relative)
+        directory = _resolve_claude_skill_path(root, relative)
         if candidate := _candidate(root, directory, legacy=True, plugin_name=name):
             candidates.append(candidate)
         else:
