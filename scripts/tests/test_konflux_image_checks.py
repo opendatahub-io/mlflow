@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import importlib.metadata
+import subprocess
 import sys
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from konflux_image_checks import collect_versions, version_conflicts
+from _test_support import make_temp_dir
+from konflux_image_checks import IMPORT_ORIGIN_PROBE, collect_versions, version_conflicts
 
 
 class ImageContractTest(unittest.TestCase):
@@ -45,6 +47,21 @@ class ImageContractTest(unittest.TestCase):
 
         self.assertEqual(len(problems), 1)
         self.assertIn("mlflow distribution versions disagree", problems[0])
+
+    def test_import_origin_probe_uses_the_runtime_working_directory(self) -> None:
+        root = make_temp_dir(self)
+        shadow = root / "mlflow.py"
+        shadow.write_text("", encoding="utf-8")
+
+        completed = subprocess.run(
+            [sys.executable, "-c", IMPORT_ORIGIN_PROBE],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+
+        self.assertEqual(Path(completed.stdout.strip()).resolve(), shadow.resolve())
 
 
 if __name__ == "__main__":
