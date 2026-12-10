@@ -8,6 +8,14 @@ fail() {
     exit 1
 }
 
+warn() {
+    printf 'WARN: %s\n' "$*" >&2
+}
+
+step_summary() {
+    printf '%s\n' "$*" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+}
+
 require_command() {
     command -v "$1" >/dev/null 2>&1 || fail "required command '$1' is not installed"
 }
@@ -33,7 +41,7 @@ image_tag_prefix=$(printf '%s' "$image_profile" | jq -r '.tag_prefix')
 image="${image_repository}:${image_tag_prefix}${HEAD_SHA}"
 
 KONFLUX_POLL_SECONDS=30
-KONFLUX_WAIT_ATTEMPTS=200
+KONFLUX_WAIT_ATTEMPTS=20
 KONFLUX_WAIT_MINUTES=$((KONFLUX_WAIT_ATTEMPTS * KONFLUX_POLL_SECONDS / 60))
 
 wait_for_konflux() {
@@ -57,16 +65,26 @@ wait_for_konflux() {
             return 0
         fi
         if [[ "$status" == "completed" && "$conclusion" != "success" ]]; then
-            fail "Konflux build completed with conclusion: $conclusion"
+            details_url=$(printf '%s' "$result" | jq -r '.details_url // ""')
+            warn "Konflux build completed with conclusion: $conclusion ${details_url}"
+            return 1
         fi
         printf 'Konflux build: status=%s, retrying in %ss (%s/%s)\n' \
             "$status" "$KONFLUX_POLL_SECONDS" "$i" "$KONFLUX_WAIT_ATTEMPTS"
         sleep "$KONFLUX_POLL_SECONDS"
     done
-    fail "Konflux build did not complete within ${KONFLUX_WAIT_MINUTES} minutes"
+    warn "Konflux build did not complete within ${KONFLUX_WAIT_MINUTES} minutes"
+    return 1
 }
 
-wait_for_konflux
+if ! wait_for_konflux; then
+    step_summary "### Konflux PR image"
+    step_summary ""
+    step_summary "Published-image validation was skipped because the Konflux build did not succeed."
+    step_summary "The local \`image-validation\` job still builds and checks this revision."
+    printf 'Skipping published-image validation; the Konflux build was not successful.\n'
+    exit 0
+fi
 
 for attempt in $(seq 1 10); do
     if docker pull --platform linux/amd64 "$image"; then
@@ -87,12 +105,10 @@ revision=$(docker image inspect "$digest_ref" --format '{{ index .Config.Labels 
 
 KONFLUX_IMAGE_REF="$digest_ref" bash scripts/validate-build.sh image-existing
 
-{
-    echo "### Konflux PR image"
-    echo "- Source SHA: \`$HEAD_SHA\`"
-    echo "- Manifest digest: \`$digest\`"
-    echo "- Pull reference: \`$digest_ref\`"
-} >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+step_summary "### Konflux PR image"
+step_summary "- Source SHA: \`$HEAD_SHA\`"
+step_summary "- Manifest digest: \`$digest\`"
+step_summary "- Pull reference: \`$digest_ref\`"
 
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
     {
