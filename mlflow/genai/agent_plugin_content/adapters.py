@@ -107,17 +107,24 @@ def _resolve_claude_skill_path(root: Path, relative: str) -> Path:
         # Snapshots use NFC names; acquired trees can retain their original spelling.
         normalized = unicodedata.normalize("NFC", segment)
         try:
-            name = next(
-                (
-                    child.name
-                    for child in directory.iterdir()
-                    if unicodedata.normalize("NFC", child.name) == normalized
-                ),
-                segment,
-            )
+            matches = [
+                child.name
+                for child in directory.iterdir()
+                if unicodedata.normalize("NFC", child.name) == normalized
+            ]
         except OSError as e:
             raise content_unreadable(directory.relative_to(root).as_posix(), e) from None
-        directory = resolve_contained(root, (directory / name).relative_to(root).as_posix())
+        match matches:
+            case []:
+                candidate = directory / segment
+            case [name]:
+                candidate = directory / name
+            case _:
+                raise invalid_content(
+                    f"{_CLAUDE_MANIFEST}.skills path {relative!r} is ambiguous: "
+                    "multiple entries have the same Unicode-normalized name."
+                )
+        directory = resolve_contained(root, candidate.relative_to(root).as_posix())
     return directory
 
 
