@@ -1,9 +1,10 @@
 # PR build validation
 
 This workflow validates both the Konflux input contract and the image that the
-Konflux PR PipelineRun publishes for `.tekton/mlflow-pull-request.yaml`:
-
-`quay.io/opendatahub/mlflow:odh-pr`
+Konflux PR PipelineRun publishes for `.tekton/mlflow-pull-request.yaml`. The
+target profile is selected from `github.repository_owner`, so the ODH repository
+validates `quay.io/opendatahub/mlflow` while the RHDS fork validates its
+`quay.io/rhoai/pull-request-pipelines` release-branch image.
 
 It is intentionally not a replacement for the upstream Python and JavaScript
 test suites. It checks the contract between the PipelineRun, the hermetic
@@ -37,10 +38,14 @@ The PipelineRun is the source of truth:
 The checker selects expected product values by target repository through
 `KONFLUX_TARGET` (or `--target`):
 
-- `opendatahub` uses the `quay.io/opendatahub` image, the ODH central pipeline
-  repository and `open-data-hub-tenant`.
-- `red-hat-data-services` uses the RHDS image, central repository, pipeline path,
-  namespace and additional tags.
+- `opendatahub` uses the `quay.io/opendatahub/mlflow:odh-pr` image, the ODH
+  central pipeline repository and `open-data-hub-tenant`.
+- `red-hat-data-services` uses the `quay.io/rhoai/pull-request-pipelines` image,
+  the RHDS central repository, pipeline path, namespace and additional tags.
+
+The workflow chooses the profile with `github.repository_owner`. The published
+image repository and PR tag prefix are then derived from that profile, rather
+than duplicated in the workflow.
 
 Both profiles use the same shared Dockerfile, prefetch, architecture and lockfile
 assertions. The settings must not be mixed between profiles.
@@ -136,12 +141,14 @@ always runs and distinguishes an intentional skip from a job that never ran.
 
 `image-validation` builds locally for fast feedback, but it is not evidence for
 the artifact a consumer receives. The `konflux-image` job waits for the
-`Red Hat Konflux / mlflow-on-pull-request` check, pulls
-`quay.io/opendatahub/mlflow:odh-pr-<head-sha>`, resolves the manifest-list
-digest with `docker buildx imagetools inspect`, pulls the immutable digest
-reference, and requires the image's `git.commit` label to equal the PR head SHA.
-It then runs the in-image contract and runtime smoke checks against that digest
-and records the source SHA, digest and pull reference in the job summary.
+`Red Hat Konflux / mlflow-on-pull-request` check, derives the PR image reference
+from the selected target profile, resolves the manifest-list digest with
+`docker buildx imagetools inspect`, pulls the immutable digest reference, and
+requires the image's `git.commit` label to equal the PR head SHA. It then runs
+the in-image contract and runtime smoke checks against that digest and records
+the source SHA, digest and pull reference in the job summary. The in-image
+distribution, version, entry-point and UI checks live in
+`scripts/konflux_image_checks.py` so they are linted and unit tested.
 
 The digest is resolved dynamically; it is never hardcoded in the repository.
 

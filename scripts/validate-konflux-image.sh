@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+
 fail() {
     printf 'FAIL: %s\n' "$*" >&2
     exit 1
@@ -13,8 +15,7 @@ require_command() {
 : "${GH_TOKEN:?GH_TOKEN is required}"
 : "${REPO:?REPO is required}"
 : "${HEAD_SHA:?HEAD_SHA is required}"
-: "${KONFLUX_IMAGE_REPOSITORY:?KONFLUX_IMAGE_REPOSITORY is required}"
-: "${KONFLUX_IMAGE_TAG_PREFIX:?KONFLUX_IMAGE_TAG_PREFIX is required}"
+: "${KONFLUX_TARGET:?KONFLUX_TARGET is required}"
 : "${KONFLUX_CHECK_NAME:?KONFLUX_CHECK_NAME is required}"
 
 require_command gh
@@ -23,7 +24,13 @@ require_command docker
 require_command python3
 require_command timeout
 
-image="${KONFLUX_IMAGE_REPOSITORY}:${KONFLUX_IMAGE_TAG_PREFIX}${HEAD_SHA}"
+image_profile=$(python3 "$ROOT_DIR/scripts/konflux_contract.py" --print-image-reference)
+image_repository=$(printf '%s' "$image_profile" | jq -r '.repository')
+image_tag_prefix=$(printf '%s' "$image_profile" | jq -r '.tag_prefix')
+[[ -n "$image_repository" && -n "$image_tag_prefix" ]] ||
+    fail "the target profile has no PR image reference"
+
+image="${image_repository}:${image_tag_prefix}${HEAD_SHA}"
 
 wait_for_konflux() {
     local status=pending conclusion="" response result i
@@ -67,7 +74,7 @@ done
 manifest=$(docker buildx imagetools inspect "$image" --format '{{json .Manifest}}')
 digest=$(printf '%s' "$manifest" | jq -r '.digest // empty')
 [[ "$digest" == sha256:* ]] || fail "cannot resolve a sha256 digest for $image"
-digest_ref="${KONFLUX_IMAGE_REPOSITORY}@${digest}"
+digest_ref="${image_repository}@${digest}"
 
 docker pull --platform linux/amd64 "$digest_ref" >/dev/null
 revision=$(docker image inspect "$digest_ref" --format '{{ index .Config.Labels "git.commit" }}')

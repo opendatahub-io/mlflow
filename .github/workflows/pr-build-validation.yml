@@ -11,6 +11,9 @@ concurrency:
 permissions: {}
 cache-mode: none
 
+env:
+  KONFLUX_TARGET: ${{ github.repository_owner == 'red-hat-data-services' && 'red-hat-data-services' || 'opendatahub' }}
+
 defaults:
   run:
     shell: bash
@@ -79,8 +82,6 @@ jobs:
       - name: Run validation harness regression tests
         run: python3 -m unittest discover -s scripts/tests -v
       - name: Validate the Konflux input contract
-        env:
-          KONFLUX_TARGET: opendatahub
         run: bash scripts/validate-build.sh static
 
   python-hermetic-preflight:
@@ -172,8 +173,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          KONFLUX_IMAGE_REPOSITORY: quay.io/opendatahub/mlflow
-          KONFLUX_IMAGE_TAG_PREFIX: odh-pr-
           KONFLUX_CHECK_NAME: Red Hat Konflux / mlflow-on-pull-request
         run: bash scripts/validate-konflux-image.sh
 

@@ -53,35 +53,9 @@ make_workdir() {
 verify_requirements() {
     local venv=$1
     local requirements=$2
-    "$venv/bin/python" - "$requirements" <<'PY'
-import importlib.metadata
-import re
-import sys
-from pathlib import Path
-
-
-def normalize(name):
-    return re.sub(r"[-_.]+", "-", name).lower()
-
-
-expected = set()
-for line in Path(sys.argv[1]).read_text(encoding="utf-8").splitlines():
-    match = re.match(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)==([^\s;]+)", line)
-    if match:
-        expected.add(normalize(match.group(1)))
-
-installed = set()
-for distribution in importlib.metadata.distributions():
-    name = distribution.metadata["Name"]
-    if name:
-        installed.add(normalize(name))
-
-missing = sorted(expected - installed)
-if missing:
-    print(f"missing distributions after offline install: {missing}", file=sys.stderr)
-    raise SystemExit(1)
-print(f"verified {len(expected)} pinned distributions from {sys.argv[1]}")
-PY
+    "$venv/bin/python" "$ROOT_DIR/scripts/konflux_verify_deps.py" \
+        --requirements "$requirements" \
+        --installed-from metadata
 }
 
 uv_install() {
@@ -158,31 +132,10 @@ build_source_wheels() {
 verify_wheelhouse() {
     local wheelhouse=$1
     local requirements=$2
-    "$PYTHON_BIN" - "$wheelhouse" "$requirements" <<'PY'
-import re
-import sys
-from pathlib import Path
-
-
-def normalize(name):
-    return re.sub(r"[-_.]+", "-", name).lower()
-
-
-requirements = Path(sys.argv[2]).read_text(encoding="utf-8")
-expected = {
-    normalize(match.group(1))
-    for match in re.finditer(r"^([A-Za-z0-9][A-Za-z0-9_.-]*)==([^\s;]+)", requirements, re.M)
-}
-available = {
-    normalize(path.name.split("-", 1)[0])
-    for path in Path(sys.argv[1]).glob("*.whl")
-}
-missing = sorted(expected - available)
-if missing:
-    print(f"offline wheelhouse is missing: {missing}", file=sys.stderr)
-    raise SystemExit(1)
-print(f"verified {len(expected)} wheels from the offline PyPI wheelhouse")
-PY
+    "$PYTHON_BIN" "$ROOT_DIR/scripts/konflux_verify_deps.py" \
+        --requirements "$requirements" \
+        --installed-from filenames \
+        --wheelhouse "$wheelhouse"
 }
 
 pip_wheelhouse() {
@@ -498,6 +451,7 @@ assert_and_smoke_image() {
     docker run --rm --platform linux/amd64 \
         --entrypoint /bin/bash \
         -v "$ROOT_DIR/scripts/validate-image.sh:/tmp/validate-image.sh:ro" \
+        -v "$ROOT_DIR/scripts/konflux_image_checks.py:/tmp/konflux_image_checks.py:ro" \
         "$image" /tmp/validate-image.sh
     log "::endgroup::"
 

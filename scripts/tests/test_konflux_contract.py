@@ -12,7 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from _test_support import make_temp_dir
-from konflux_contract import ContractChecker
+from konflux_contract import ContractChecker, image_reference_parts
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 PIPELINE_PATH = Path(".tekton/mlflow-pull-request.yaml")
@@ -112,6 +112,16 @@ class PipelineContractTest(unittest.TestCase):
         checker = ContractChecker(self.make_pipeline_fixture(text), "red-hat-data-services")
         checker.check_pipeline()
         self.assertEqual(checker.failures, [])
+
+    def test_target_profiles_expose_pr_image_references(self) -> None:
+        self.assertEqual(
+            image_reference_parts("opendatahub"),
+            ("quay.io/opendatahub/mlflow", "odh-pr-"),
+        )
+        self.assertEqual(
+            image_reference_parts("red-hat-data-services"),
+            ("quay.io/rhoai/pull-request-pipelines", "mlflow-"),
+        )
 
 
 class YarnContractTest(unittest.TestCase):

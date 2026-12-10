@@ -70,6 +70,26 @@ TARGETS = {
     },
 }
 DEFAULT_TARGET = "opendatahub"
+REVISION_TEMPLATE = "{{revision}}"
+
+
+def image_reference_parts(target: str) -> tuple[str, str]:
+    """Return the PR image repository and the mutable tag prefix for a target profile."""
+    if target not in TARGETS:
+        raise ValueError(f"unknown target {target!r}; choose from {sorted(TARGETS)}")
+    profile = TARGETS[target]
+    repository, separator, tag = profile["image"].rpartition(":")
+    if not separator or not repository:
+        raise ValueError(f"target {target!r} has no tagged image reference")
+    if REVISION_TEMPLATE in tag:
+        prefix, separator, suffix = tag.partition(REVISION_TEMPLATE)
+        if not separator or suffix:
+            raise ValueError(f"target {target!r} image tag must end with {REVISION_TEMPLATE}")
+        return repository, prefix
+    prefix, separator, suffix = profile["additional_tag"].partition(REVISION_TEMPLATE)
+    if not separator or suffix:
+        raise ValueError(f"target {target!r} has no revision-scoped PR tag")
+    return repository, prefix
 
 
 def _emit(message: str) -> None:
@@ -742,6 +762,7 @@ class ContractChecker:
         workflow = self.read(".github/workflows/pr-build-validation.yml")
         script = self.read("scripts/validate-build.sh")
         image_script = self.read("scripts/validate-image.sh")
+        image_checks = self.read("scripts/konflux_image_checks.py")
         skip_gate = self.read("scripts/konflux_skip_gate.py")
         summary_script = self.read("scripts/konflux_summary.py")
         konflux_image_script = self.read("scripts/validate-konflux-image.sh")
@@ -749,6 +770,7 @@ class ContractChecker:
             workflow,
             script,
             image_script,
+            image_checks,
             skip_gate,
             summary_script,
             konflux_image_script,
@@ -812,6 +834,23 @@ class ContractChecker:
         self.require(
             "--entrypoint /bin/bash" in script and "/tmp/validate-image.sh" in script,
             "image validation must invoke scripts/validate-image.sh under Bash",
+        )
+        self.require(
+            "python3.12 /tmp/konflux_image_checks.py" in image_script,
+            "scripts/validate-image.sh must dispatch the extracted image checks",
+        )
+        self.require(
+            "scripts/konflux_image_checks.py:/tmp/konflux_image_checks.py:ro" in script,
+            "scripts/validate-build.sh must mount the extracted image checks read-only",
+        )
+        self.require(
+            "github.repository_owner == 'red-hat-data-services'" in workflow,
+            "workflow must select the Konflux target profile from the repository owner",
+        )
+        self.require(
+            "KONFLUX_IMAGE_REPOSITORY:" not in workflow
+            and "KONFLUX_IMAGE_TAG_PREFIX:" not in workflow,
+            "published-image validation must derive its reference from the target profile",
         )
         self.require(
             not re.search(r"(?m)^\s*matrix:", workflow),
@@ -1105,7 +1144,16 @@ def main() -> int:
         default=os.environ.get("KONFLUX_TARGET", DEFAULT_TARGET),
         help="Product target profile (default: KONFLUX_TARGET or opendatahub)",
     )
+    parser.add_argument(
+        "--print-image-reference",
+        action="store_true",
+        help="Print the target profile's PR image repository and mutable tag prefix as JSON",
+    )
     args = parser.parse_args()
+    if args.print_image_reference:
+        repository, tag_prefix = image_reference_parts(args.target)
+        _emit(json.dumps({"repository": repository, "tag_prefix": tag_prefix}))
+        return 0
     return ContractChecker(args.root, args.target).run()
 
 
