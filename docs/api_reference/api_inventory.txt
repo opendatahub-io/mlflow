@@ -484,6 +484,7 @@ mlflow.entities.InferenceTableLocation.to_proto
 mlflow.entities.InputTag
 mlflow.entities.InputTag.from_proto
 mlflow.entities.InputTag.to_proto
+mlflow.entities.IntrospectedSkill
 mlflow.entities.Issue
 mlflow.entities.Issue.from_dictionary
 mlflow.entities.Issue.from_proto
@@ -597,6 +598,8 @@ mlflow.entities.OCISource.to_dict
 mlflow.entities.Param
 mlflow.entities.Param.from_proto
 mlflow.entities.Param.to_proto
+mlflow.entities.PluginImportWarning
+mlflow.entities.PluginIntrospectionResult
 mlflow.entities.Prompt
 mlflow.entities.RoutingStrategy
 mlflow.entities.RoutingStrategy.from_proto
@@ -848,6 +851,9 @@ mlflow.entities.model_registry.registered_model_deployment_job_state.RegisteredM
 mlflow.entities.model_registry.registered_model_search.RegisteredModelSearch
 mlflow.entities.model_registry.registered_model_tag.RegisteredModelTag
 mlflow.entities.param.Param
+mlflow.entities.plugin_introspection.IntrospectedSkill
+mlflow.entities.plugin_introspection.PluginImportWarning
+mlflow.entities.plugin_introspection.PluginIntrospectionResult
 mlflow.entities.run.Run
 mlflow.entities.run_data.RunData
 mlflow.entities.run_info.RunInfo
@@ -1121,6 +1127,7 @@ mlflow.genai.get_prompt_tags
 mlflow.genai.get_review_app
 mlflow.genai.get_scorer
 mlflow.genai.import_skills
+mlflow.genai.introspect_agent_plugin
 mlflow.genai.judges.AlignmentOptimizer
 mlflow.genai.judges.AlignmentOptimizer.align
 mlflow.genai.judges.CategoricalRating

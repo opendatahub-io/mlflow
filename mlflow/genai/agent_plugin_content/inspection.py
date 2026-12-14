@@ -45,10 +45,10 @@ class InspectedPluginSkill:
 class PluginContent:
     """Materialized package content, valid only inside ``load_plugin_content``.
 
-    ``root`` is already scoped to ``resolved.subpath``. Member paths are relative
-    to this root; import preparation must join them with the source subpath for
-    pointer imports. For local input, ``archive`` contains exactly this root, so
-    an upload must not reapply the original local subpath to the uploaded tree.
+    ``root`` is already scoped to ``resolved.subpath``. Send member paths relative
+    to this root. For pointer imports, send the package subpath separately so the
+    store can prepend it once. For local uploads, ``archive`` already contains
+    the selected root, so omit the package subpath.
     The original local source is provenance only and must never be persisted.
     The ``.`` root marker is an inspection path, not a REST member subpath.
     """

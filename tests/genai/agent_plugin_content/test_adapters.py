@@ -126,6 +126,16 @@ def test_invalid_standard_manifest_never_falls_back(tmp_path, fields, message):
     assert exc.value.error_code == "INVALID_PARAMETER_VALUE"
 
 
+def test_root_manifest_with_utf8_bom_is_rejected_before_import(tmp_path):
+    manifest = {"$schema": PLUGIN_SCHEMA, "name": "plugin", "version": "1.0.0"}
+    (tmp_path / "plugin.json").write_text(json.dumps(manifest), encoding="utf-8-sig")
+    write_manifest(tmp_path, {"name": "claude"}, ".claude-plugin/plugin.json")
+
+    with load_plugin_content(str(tmp_path)) as content:
+        with pytest.raises(MlflowException, match=r"plugin\.json.*byte order mark"):
+            inspect_plugin(content)
+
+
 @pytest.mark.parametrize("path", ["plugin.json", ".claude-plugin/plugin.json"])
 @pytest.mark.parametrize(
     "data",
@@ -581,6 +591,6 @@ def test_manifest_read_error_has_relative_path_and_preserves_error_code(tmp_path
             with pytest.raises(MlflowException, match="plugin.json") as exc:
                 inspect_plugin(content)
 
-    read.assert_called_once_with(encoding="utf-8-sig")
+    read.assert_called_once_with(encoding="utf-8")
     assert exc.value.error_code == "PERMISSION_DENIED"
     assert str(content.root) not in exc.value.message
