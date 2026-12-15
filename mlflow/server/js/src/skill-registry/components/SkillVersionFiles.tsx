@@ -1,22 +1,23 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Alert,
   Button,
   ChevronDownIcon,
   CopyIcon,
-  ChevronRightIcon,
-  FileIcon,
-  FolderIcon,
-  FolderOpenIcon,
-  Modal,
   SegmentedControlButton,
   SegmentedControlGroup,
   Typography,
   useDesignSystemTheme,
 } from '@databricks/design-system';
-import { CodeSnippet } from '@databricks/web-shared/snippet';
 import { FormattedMessage, useIntl } from 'react-intl';
 
+import { RegistryFileBrowser } from '../../common/components/RegistryFileBrowser';
+import {
+  FileCopyOverlay,
+  FilePreviewFrame,
+  FileTextSnippet,
+  RegistryFileTextPreview,
+} from '../../common/components/RegistryFileTextPreview';
 import { CopyButton } from '../../shared/building_blocks/CopyButton';
 import { GenAIMarkdownRenderer } from '../../shared/web-shared/genai-markdown-renderer';
 import { sanitizeHref } from '../../common/utils/registryIcons';
@@ -24,199 +25,30 @@ import { useSkillFileContentQuery, useSkillVersionFilesQuery } from '../hooks/us
 import { readFrontmatterFields, readSkillManifest, splitFrontmatter } from '../localSkillFolder';
 import {
   buildSkillFileTree,
-  formatFileSize,
   getCodeBlockLanguage,
-  getPreviewLanguage,
   getSkillArtifactPath,
   looksBinary,
   SKILL_MANIFEST_FILE,
   type SkillFile,
-  type SkillFileTreeNode,
 } from '../skillFiles';
 import type { SkillVersion } from '../types';
 import { SkillSectionCard } from './SkillSectionCard';
 
-const onActivate = (action: () => void) => (event: KeyboardEvent) => {
-  if (event.key === 'Enter' || event.key === ' ') {
-    event.preventDefault();
-    action();
-  }
-};
-
-const FileTree = ({
-  nodes,
-  activePath,
-  onSelect,
-}: {
-  nodes: SkillFileTreeNode[];
-  activePath?: string;
-  onSelect: (file: SkillFile) => void;
-}) => {
-  const { theme } = useDesignSystemTheme();
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const toggle = (path: string) =>
-    setCollapsed((current) => {
-      const next = new Set(current);
-      if (!next.delete(path)) next.add(path);
-      return next;
-    });
-  const rowStyles = (depth: number) => ({
-    display: 'flex',
-    alignItems: 'center',
-    gap: theme.spacing.xs,
-    paddingLeft: theme.spacing.sm + depth * theme.spacing.md,
-    paddingRight: theme.spacing.sm,
-    paddingBlock: 4,
-    cursor: 'pointer',
-    '&:hover': { backgroundColor: theme.colors.actionDefaultBackgroundHover },
-  });
-  const iconStyles = { flexShrink: 0, color: theme.colors.textSecondary };
-
-  const renderNodes = (children: SkillFileTreeNode[], depth: number) =>
-    children.map((node) => {
-      if (!node.file) {
-        const expanded = !collapsed.has(node.path);
-        return (
-          <div key={`dir:${node.path}`}>
-            <div
-              role="button"
-              tabIndex={0}
-              aria-expanded={expanded}
-              onClick={() => toggle(node.path)}
-              onKeyDown={onActivate(() => toggle(node.path))}
-              css={rowStyles(depth)}
-            >
-              {expanded ? <ChevronDownIcon css={iconStyles} /> : <ChevronRightIcon css={iconStyles} />}
-              {expanded ? <FolderOpenIcon css={iconStyles} /> : <FolderIcon css={iconStyles} />}
-              <Typography.Text size="sm">{node.name}</Typography.Text>
-            </div>
-            {expanded && renderNodes(node.children, depth + 1)}
-          </div>
-        );
-      }
-      const file = node.file;
-      return (
-        <div
-          key={`file:${node.path}`}
-          role="button"
-          tabIndex={0}
-          onClick={() => onSelect(file)}
-          onKeyDown={onActivate(() => onSelect(file))}
-          css={{
-            ...rowStyles(depth),
-            // Files line up with folder names, past the chevron column.
-            paddingLeft: theme.spacing.sm + depth * theme.spacing.md + theme.spacing.md,
-            backgroundColor: activePath === file.path ? theme.colors.actionDefaultBackgroundPress : undefined,
-          }}
-        >
-          <FileIcon css={iconStyles} />
-          <Typography.Text
-            size="sm"
-            bold={file.path === SKILL_MANIFEST_FILE}
-            css={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
-          >
-            {node.name}
-          </Typography.Text>
-          <Typography.Text color="secondary" size="sm" css={{ flexShrink: 0 }}>
-            {formatFileSize(file.size)}
-          </Typography.Text>
-        </div>
-      );
-    });
-
-  return <>{renderNodes(nodes, 0)}</>;
-};
-
 const isMarkdownFile = (path: string) => /\.(md|markdown)$/i.test(path);
-
-const PreviewFrame = ({ children }: { children: ReactNode }) => {
-  const { theme } = useDesignSystemTheme();
-  return (
-    <div
-      css={{
-        maxHeight: '60vh',
-        overflow: 'auto',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: theme.spacing.md,
-        // The frame scrolls; its children keep their full height instead of shrinking to fit it.
-        '& > *': { flexShrink: 0 },
-      }}
-    >
-      {children}
-    </div>
-  );
-};
-
-const TextSnippet = ({ language, children }: { language: ReturnType<typeof getPreviewLanguage>; children: string }) => {
-  const { theme } = useDesignSystemTheme();
-  return (
-    <CodeSnippet
-      language={language}
-      theme={theme.isDarkMode ? 'duotoneDark' : 'light'}
-      showLineNumbers
-      wrapLongLines
-      style={{
-        padding: theme.spacing.sm,
-        paddingRight: theme.spacing.xl + theme.spacing.sm,
-        backgroundColor: theme.colors.backgroundSecondary,
-        borderRadius: theme.borders.borderRadiusMd,
-        fontSize: theme.typography.fontSizeSm,
-        lineHeight: theme.typography.lineHeightSm,
-        // Long lines wrap and the frame around the snippet scrolls, so the snippet itself never does.
-        overflow: 'visible',
-      }}
-    >
-      {children}
-    </CodeSnippet>
-  );
-};
-
-const WithCopyButton = ({
-  componentId,
-  label,
-  text,
-  className,
-  children,
-}: {
-  componentId: string;
-  label: string;
-  text: string;
-  className?: string;
-  children: ReactNode;
-}) => {
-  const { theme } = useDesignSystemTheme();
-  return (
-    <div css={{ position: 'relative' }} className={className}>
-      <CopyButton
-        componentId={componentId}
-        showLabel={false}
-        copyText={text}
-        icon={<CopyIcon />}
-        aria-label={label}
-        css={{ position: 'absolute', top: theme.spacing.xs, right: theme.spacing.md, zIndex: 1 }}
-      />
-      {children}
-    </div>
-  );
-};
 
 /** A file's text as is, with a copy button that stays in place while the text scrolls. */
 const RawFile = ({ path, content }: { path: string; content: string }) => {
   const intl = useIntl();
   return (
-    <WithCopyButton
+    <RegistryFileTextPreview
+      path={path}
+      content={content}
       componentId="mlflow.skill_registry.detail.version.files.copy"
-      label={intl.formatMessage({
+      copyLabel={intl.formatMessage({
         defaultMessage: 'Copy file contents',
         description: 'Aria label for copying a skill file preview',
       })}
-      text={content}
-    >
-      <PreviewFrame>
-        <TextSnippet language={getPreviewLanguage(path)}>{content}</TextSnippet>
-      </PreviewFrame>
-    </WithCopyButton>
+    />
   );
 };
 
@@ -226,7 +58,7 @@ const MarkdownCodeBlock = ({ children, language }: { children?: ReactNode; langu
   const intl = useIntl();
   const code = String(children).replace(/\n$/, '');
   return (
-    <WithCopyButton
+    <FileCopyOverlay
       componentId="mlflow.skill_registry.detail.version.files.copy_code"
       label={intl.formatMessage({
         defaultMessage: 'Copy code',
@@ -235,8 +67,8 @@ const MarkdownCodeBlock = ({ children, language }: { children?: ReactNode; langu
       text={code}
       css={{ marginBottom: theme.spacing.md }}
     >
-      <TextSnippet language={getCodeBlockLanguage(language)}>{code}</TextSnippet>
-    </WithCopyButton>
+      <FileTextSnippet language={getCodeBlockLanguage(language)}>{code}</FileTextSnippet>
+    </FileCopyOverlay>
   );
 };
 
@@ -263,7 +95,7 @@ const markdownComponents = {
 const Frontmatter = ({ source }: { source: string }) => {
   const { theme } = useDesignSystemTheme();
   const fields = readFrontmatterFields(source);
-  if (!fields) return <TextSnippet language="text">{source}</TextSnippet>;
+  if (!fields) return <FileTextSnippet language="text">{source}</FileTextSnippet>;
   return (
     <div
       css={{
@@ -316,10 +148,10 @@ const MarkdownFile = ({ path, content }: { path: string; content: string }) => {
       {view === 'raw' ? (
         <RawFile path={path} content={content} />
       ) : (
-        <PreviewFrame>
+        <FilePreviewFrame>
           {frontmatter && <Frontmatter source={frontmatter} />}
           <GenAIMarkdownRenderer components={markdownComponents}>{body}</GenAIMarkdownRenderer>
-        </PreviewFrame>
+        </FilePreviewFrame>
       )}
     </div>
   );
@@ -375,9 +207,7 @@ const FilePreview = ({ artifactPath, file }: { artifactPath: string; file: Skill
 };
 
 const StoredSkillFiles = ({ artifactPath }: { artifactPath: string }) => {
-  const { theme } = useDesignSystemTheme();
   const { data, isLoading, error } = useSkillVersionFilesQuery(artifactPath);
-  const [selected, setSelected] = useState<SkillFile>();
   const tree = useMemo(() => buildSkillFileTree(data?.files ?? []), [data]);
 
   if (isLoading) {
@@ -415,39 +245,23 @@ const StoredSkillFiles = ({ artifactPath }: { artifactPath: string }) => {
     );
   }
   return (
-    <div css={{ display: 'flex', flexDirection: 'column', gap: theme.spacing.xs, minWidth: 0 }}>
-      <div
-        css={{
-          minWidth: 0,
-          maxHeight: 420,
-          overflow: 'auto',
-          paddingBlock: theme.spacing.xs,
-          border: `1px solid ${theme.colors.border}`,
-          borderRadius: theme.borders.borderRadiusMd,
-        }}
-      >
-        <FileTree nodes={tree} activePath={selected?.path} onSelect={setSelected} />
-      </div>
-      {data?.truncated && (
-        <Typography.Hint>
-          <FormattedMessage
-            defaultMessage="Showing the first {count} files. Pull the skill to see the rest."
-            description="Hint when a skill version has more files than the file list shows"
-            values={{ count: data.files.length }}
-          />
-        </Typography.Hint>
-      )}
-      <Modal
-        componentId="mlflow.skill_registry.detail.version.files.preview"
-        title={selected?.path}
-        visible={Boolean(selected)}
-        onCancel={() => setSelected(undefined)}
-        size="wide"
-        footer={null}
-      >
-        {selected && <FilePreview artifactPath={artifactPath} file={selected} />}
-      </Modal>
-    </div>
+    <RegistryFileBrowser
+      nodes={tree}
+      featuredPath={SKILL_MANIFEST_FILE}
+      componentId="mlflow.skill_registry.detail.version.files.preview"
+      renderPreview={(file) => <FilePreview artifactPath={artifactPath} file={file} />}
+      footer={
+        data?.truncated && (
+          <Typography.Hint>
+            <FormattedMessage
+              defaultMessage="Showing the first {count} files. Pull the skill to see the rest."
+              description="Hint when a skill version has more files than the file list shows"
+              values={{ count: data.files.length }}
+            />
+          </Typography.Hint>
+        )
+      }
+    />
   );
 };
 

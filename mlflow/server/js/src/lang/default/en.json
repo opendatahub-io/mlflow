@@ -6759,6 +6759,10 @@
     "defaultMessage": "Aliases",
     "description": "MCP registry endpoint modal aliases group label"
   },
+  "IqtMGR": {
+    "defaultMessage": "Copy file contents",
+    "description": "Accessible label for copying an Agent Plugin file preview"
+  },
   "Iroxy0": {
     "defaultMessage": "{linkedPromptsLabel} in trace metadata",
     "description": "Accessible label for linked prompts in the trace explorer metadata"
@@ -6954,10 +6958,6 @@
   "JVMgut": {
     "defaultMessage": "Search text “{text}”",
     "description": "Run a plain text trace search instead of adding a filter"
-  },
-  "JVX2je": {
-    "defaultMessage": "Unavailable",
-    "description": "Agent Plugin member state is unavailable"
   },
   "JVrnss": {
     "defaultMessage": "Saving…",
@@ -11619,6 +11619,10 @@
     "defaultMessage": "Comparison isn't available for regression-test runs",
     "description": "Tooltip for the compare button when a regression-test run is selected"
   },
+  "XYflKE": {
+    "defaultMessage": "Files from external sources aren't previewed here.",
+    "description": "Agent Plugin Files tab for an externally stored package"
+  },
   "XZlIAj": {
     "defaultMessage": "Remove fallback model",
     "description": "Tooltip for remove fallback model button"
@@ -11846,6 +11850,10 @@
   "YJVvRW": {
     "defaultMessage": "Refresh session",
     "description": "Action to refresh all turns in the open trace session"
+  },
+  "YJw18D": {
+    "defaultMessage": "Package files aren't available to browse for this version.",
+    "description": "Agent Plugin Files tab when no browsable package listing is available"
   },
   "YKE3h7": {
     "defaultMessage": "Define custom instructions for LLM-based evaluation. {learnMore}",
@@ -14330,6 +14338,10 @@
   "fx8OHa": {
     "defaultMessage": "No more results",
     "description": "Title for the traces end-of-results state"
+  },
+  "fxexbh": {
+    "defaultMessage": "Assembled versions have no package files. See the Members tab for referenced skills and MCP servers.",
+    "description": "Agent Plugin Files tab for an assembled version"
   },
   "fyVs2o": {
     "defaultMessage": "Examples:",
@@ -17538,10 +17550,6 @@
   "pC5707": {
     "defaultMessage": "Tokens",
     "description": "Header for the traces table tokens column"
-  },
-  "pCIB3/": {
-    "defaultMessage": "State",
-    "description": "Agent Plugin member version state column header"
   },
   "pCaE4I": {
     "defaultMessage": "Sessions",

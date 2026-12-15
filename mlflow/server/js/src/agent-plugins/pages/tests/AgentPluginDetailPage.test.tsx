@@ -62,6 +62,8 @@ const minorDraftVersion = createMockAgentPluginVersion({
   organization: plugin.organization,
   version: '10.10.0',
   status: AgentPluginStatus.DRAFT,
+  source_type: 'mlflow',
+  source: 'mlflow-artifacts:/agent-plugins/incident-response/fixture',
   creation_timestamp: Date.UTC(2026, 10, 19, 12),
 });
 const latestVersion = createMockAgentPluginVersion({
@@ -88,10 +90,6 @@ const latestVersion = createMockAgentPluginVersion({
   mcp_servers: {
     search: { endpoint_id: mcpEndpointFixtures.associated.endpoint_id },
     custom: { endpoint_id: mcpEndpointFixtures.unassociated.endpoint_id },
-  },
-  dev_member_metadata: {
-    skill_statuses: { 'skills:/@platform/triage/2': AgentPluginStatus.DEPRECATED },
-    mcp_versions: { search: { version: '1.4.0', status: AgentPluginStatus.ACTIVE } },
   },
   creation_timestamp: Date.UTC(2026, 10, 10, 12),
   last_updated_timestamp: Date.UTC(2026, 10, 12, 12),
@@ -320,6 +318,36 @@ describe('AgentPluginDetailPage', () => {
     expect(getVersionLabels()).toHaveLength(6);
   });
 
+  it('shows when MLflow package files are unavailable to browse', async () => {
+    renderPage(`${detailRoute}?version=10.10.0`);
+    await userEvent.click(await screen.findByRole('tab', { name: 'Files' }));
+    const files = within(screen.getByRole('tabpanel', { name: 'Files' }));
+    expect(files.getByText("Package files aren't available to browse for this version.")).toBeInTheDocument();
+  });
+
+  it('shows source details for external files and no file tree for assembled versions', async () => {
+    const user = userEvent.setup();
+    renderPage();
+
+    const openFiles = async () => {
+      await user.click(await screen.findByRole('tab', { name: 'Files' }));
+      return within(screen.getByRole('tabpanel', { name: 'Files' }));
+    };
+    const git = await openFiles();
+    expect(git.getByRole('link', { name: latestVersion.source ?? '' })).toHaveAttribute('href', latestVersion.source);
+    expect(git.getByText('Ref: release/10.2')).toBeInTheDocument();
+
+    await user.click(screen.getByText('Version 2.9.0'));
+    const archive = await openFiles();
+    expect(archive.getByText('s3://private-plugins/incident-response-2.9.0.zip')).toBeInTheDocument();
+    expect(archive.queryByRole('link')).not.toBeInTheDocument();
+
+    await user.click(screen.getByText('Version 10.2.0-beta.2'));
+    const assembled = await openFiles();
+    expect(assembled.getByText(/Assembled versions have no package files/)).toBeInTheDocument();
+    expect(assembled.queryByRole('button')).not.toBeInTheDocument();
+  });
+
   it('shows and copies the complete manifest for the selected version', async () => {
     const user = userEvent.setup();
     renderPage();
@@ -352,14 +380,13 @@ describe('AgentPluginDetailPage', () => {
       'href',
       '/skills/@platform/triage?version=2',
     );
-    expect(skills.getByText('Deprecated')).toBeInTheDocument();
+    expect(skills.getByRole('cell', { name: '2' })).toBeInTheDocument();
 
     const mcp = within(screen.getByRole('region', { name: 'MCP servers' }));
     expect(mcp.getByText('2')).toBeInTheDocument();
-    const search = within(mcp.getByRole('row', { name: /search/ }));
-    expect(search.getByText('1.4.0')).toBeInTheDocument();
-    expect(search.getByText('Active')).toBeInTheDocument();
-    expect(within(mcp.getByRole('row', { name: /custom/ })).getByText('Unavailable')).toBeInTheDocument();
+    expect(mcp.getByRole('cell', { name: 'search' })).toBeInTheDocument();
+    expect(mcp.getByRole('cell', { name: 'custom' })).toBeInTheDocument();
+    expect(mcp.queryByRole('link')).not.toBeInTheDocument();
     expect(mcp.queryByText(mcpEndpointFixtures.associated.endpoint_id)).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByText('Version 2.9.0'));

@@ -353,7 +353,10 @@ export const AgentPluginVersionDetail = ({
         </Tabs.Content>
 
         <Tabs.Content value={PluginTabs.FILES} css={{ ...flexColumnGapStyles(theme, theme.spacing.md) }}>
-          <AgentPluginVersionDetailFiles />
+          <AgentPluginVersionDetailFiles
+            version={version}
+            sourceDetails={<AgentPluginSourceDetails version={version} />}
+          />
         </Tabs.Content>
         <Tabs.Content value={PluginTabs.JSON} css={{ ...flexColumnGapStyles(theme, theme.spacing.md) }}>
           <AgentPluginVersionDetailJSON manifest={version.plugin_json} />

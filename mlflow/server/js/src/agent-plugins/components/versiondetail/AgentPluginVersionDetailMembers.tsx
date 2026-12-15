@@ -8,14 +8,12 @@ import {
   Typography,
   useDesignSystemTheme,
 } from '@databricks/design-system';
-import { FormattedMessage, FormattedNumber, useIntl } from 'react-intl';
+import { FormattedMessage, FormattedNumber } from 'react-intl';
 
 import { Link } from '../../../common/utils/RoutingUtils';
-import MCPRegistryRoutes from '../../../mcp-registry/routes';
 import SkillRegistryRoutes from '../../../skill-registry/routes';
 import { formatSkillIdentity, parsePinnedSkillUri } from '../../../skill-registry/utils';
-import type { AgentPluginStatus, AgentPluginVersion } from '../../types';
-import { formatAgentPluginStatusLabel, STATUS_TAG_COLOR } from '../../utils';
+import type { AgentPluginVersion } from '../../types';
 import { emptyValuePlaceholder } from '../const';
 
 const memberLinkStyles = {
@@ -25,20 +23,7 @@ const memberLinkStyles = {
   '&:focus-visible': { outline: '2px solid currentColor', outlineOffset: 1 },
 };
 
-const MemberState = ({ status }: { status?: AgentPluginStatus }) => {
-  const intl = useIntl();
-  return status ? (
-    <Tag color={STATUS_TAG_COLOR[status]} componentId="mlflow.agent_plugin_registry.detail.members.state">
-      {formatAgentPluginStatusLabel(intl, status)}
-    </Tag>
-  ) : (
-    <Typography.Text color="secondary">
-      <FormattedMessage defaultMessage="Unavailable" description="Agent Plugin member state is unavailable" />
-    </Typography.Text>
-  );
-};
-
-const SkillMemberRow = ({ uri, status }: { uri: string; status?: AgentPluginStatus }) => {
+const SkillMemberRow = ({ uri }: { uri: string }) => {
   const pinned = parsePinnedSkillUri(uri);
 
   return (
@@ -59,38 +44,18 @@ const SkillMemberRow = ({ uri, status }: { uri: string; status?: AgentPluginStat
         </Tag>
       </TableCell>
       <TableCell>{pinned?.version ?? emptyValuePlaceholder}</TableCell>
-      <TableCell>
-        <MemberState status={status} />
-      </TableCell>
     </TableRow>
   );
 };
 
-const MCPServerMemberRow = ({
-  name,
-  version,
-  status,
-}: {
-  name: string;
-  version?: string;
-  status?: AgentPluginStatus;
-}) => (
+const MCPServerMemberRow = ({ name }: { name: string }) => (
   <TableRow>
     <TableCell>
       <Tag color="teal" componentId="mlflow.agent_plugin_registry.detail.members.mcp_name">
-        <Link
-          componentId="mlflow.agent_plugin_registry.detail.members.mcp_link"
-          to={MCPRegistryRoutes.getMCPServerDetailRoute(name, version)}
-          css={memberLinkStyles}
-        >
-          {name}
-        </Link>
+        {name}
       </Tag>
     </TableCell>
-    <TableCell>{version ?? emptyValuePlaceholder}</TableCell>
-    <TableCell>
-      <MemberState status={status} />
-    </TableCell>
+    <TableCell>{emptyValuePlaceholder}</TableCell>
   </TableRow>
 );
 
@@ -133,9 +98,6 @@ const MemberTable = ({
                 description="Agent Plugin member pinned version column header"
               />
             </TableHeader>
-            <TableHeader componentId="mlflow.agent_plugin_registry.detail.members.state_header">
-              <FormattedMessage defaultMessage="State" description="Agent Plugin member version state column header" />
-            </TableHeader>
           </TableRow>
           {rows}
         </Table>
@@ -154,7 +116,7 @@ const AgentPluginVersionDetailMembers = ({ version }: { version: AgentPluginVers
         <FormattedMessage defaultMessage="No skills in this version." description="Empty Agent Plugin skill members" />
       }
       rows={(version.skills ?? []).map((uri) => (
-        <SkillMemberRow key={uri} uri={uri} status={version.dev_member_metadata?.skill_statuses?.[uri]} />
+        <SkillMemberRow key={uri} uri={uri} />
       ))}
     />
     <MemberTable
@@ -168,7 +130,7 @@ const AgentPluginVersionDetailMembers = ({ version }: { version: AgentPluginVers
         />
       }
       rows={Object.keys(version.mcp_servers ?? {}).map((name) => (
-        <MCPServerMemberRow key={name} name={name} {...version.dev_member_metadata?.mcp_versions?.[name]} />
+        <MCPServerMemberRow key={name} name={name} />
       ))}
     />
   </>
