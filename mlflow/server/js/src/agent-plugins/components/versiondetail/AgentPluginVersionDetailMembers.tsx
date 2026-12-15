@@ -15,6 +15,7 @@ import SkillRegistryRoutes from '../../../skill-registry/routes';
 import {
   formatSkillIdentity,
   formatSkillStatusLabel,
+  isPermissionDeniedError,
   parsePinnedSkillUri,
   STATUS_TAG_COLOR,
 } from '../../../skill-registry/utils';
@@ -36,35 +37,37 @@ const SkillMemberRow = ({ uri }: { uri: string }) => {
   const pinned = parsePinnedSkillUri(uri);
   const { data: skill, error } = useSkillVersionQuery(pinned?.name ?? '', pinned?.organization, pinned?.version);
 
-  if (!pinned || !skill || error) {
-    return null;
-  }
+  if (isPermissionDeniedError(error)) return null;
+
+  const status = error ? undefined : skill?.status;
+  const label = pinned ? formatSkillIdentity(pinned.name, pinned.organization) : uri;
 
   return (
     <TableRow>
       <TableCell>
         <Tag color="indigo" componentId="mlflow.agent_plugin_registry.detail.members.skill_name">
-          {pinned ? (
+          {pinned && skill && !error ? (
             <Link
               componentId="mlflow.agent_plugin_registry.detail.members.skill_link"
               to={SkillRegistryRoutes.getSkillDetailRoute(pinned.name, pinned.organization, pinned.version)}
               css={memberLinkStyles}
             >
-              {formatSkillIdentity(pinned.name, pinned.organization)}
+              {label}
             </Link>
           ) : (
-            uri
+            label
           )}
         </Tag>
       </TableCell>
       <TableCell>{pinned?.version ?? emptyValuePlaceholder}</TableCell>
       <TableCell>
-        <Tag
-          componentId="mlflow.agent_plugin_registry.detail.members.skill_status"
-          color={STATUS_TAG_COLOR[skill.status]}
-        >
-          {formatSkillStatusLabel(intl, skill.status)}
-        </Tag>
+        {status ? (
+          <Tag componentId="mlflow.agent_plugin_registry.detail.members.skill_status" color={STATUS_TAG_COLOR[status]}>
+            {formatSkillStatusLabel(intl, status)}
+          </Tag>
+        ) : (
+          emptyValuePlaceholder
+        )}
       </TableCell>
     </TableRow>
   );
