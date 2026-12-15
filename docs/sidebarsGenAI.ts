@@ -1348,10 +1348,6 @@ const sidebarsGenAI: SidebarsConfig = {
         },
         {
           type: 'doc',
-          id: 'skill-registry/introspect-agent-plugins',
-        },
-        {
-          type: 'doc',
           id: 'skill-registry/manage-versions-and-aliases',
         },
         {
