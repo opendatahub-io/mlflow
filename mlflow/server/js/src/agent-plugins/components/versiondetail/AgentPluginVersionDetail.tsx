@@ -26,7 +26,6 @@ import { emptyValuePlaceholder } from '../const';
 import AgentPluginVersionDetailMembers from './AgentPluginVersionDetailMembers';
 import AgentPluginVersionDetailFiles from './AgentPluginVersionDetailFiles';
 import AgentPluginVersionDetailJSON from './AgentPluginVersionDetailJSON';
-import AgentPluginVersionDetailUsedBy from './AgentPluginVersionDetailUsedBy';
 
 enum PluginTabs {
   MEMBERS = 'members',
@@ -340,12 +339,6 @@ export const AgentPluginVersionDetail = ({
           <Tabs.Trigger value={PluginTabs.JSON}>
             <FormattedMessage defaultMessage="plugin.json" description="Agent plugin version detail plugin JSON tab" />
           </Tabs.Trigger>
-          <Tabs.Trigger value={PluginTabs.USEDBY}>
-            <FormattedMessage
-              defaultMessage="Used by agents"
-              description="Agent plugin version detail used by agents tab"
-            />
-          </Tabs.Trigger>
         </Tabs.List>
 
         <Tabs.Content value={PluginTabs.MEMBERS} css={flexColumnGapStyles(theme, theme.spacing.md)}>
@@ -360,9 +353,6 @@ export const AgentPluginVersionDetail = ({
         </Tabs.Content>
         <Tabs.Content value={PluginTabs.JSON} css={{ ...flexColumnGapStyles(theme, theme.spacing.md) }}>
           <AgentPluginVersionDetailJSON manifest={version.plugin_json} />
-        </Tabs.Content>
-        <Tabs.Content value={PluginTabs.USEDBY} css={{ ...flexColumnGapStyles(theme, theme.spacing.md) }}>
-          <AgentPluginVersionDetailUsedBy />
         </Tabs.Content>
       </Tabs.Root>
     </div>

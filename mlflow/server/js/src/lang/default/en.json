@@ -4791,6 +4791,10 @@
     "defaultMessage": "Expected output",
     "description": "Evaluation review > Response section > expected output > title"
   },
+  "CXVRNo": {
+    "defaultMessage": "Last updated by: {user}",
+    "description": "Agent Plugin parent last updater"
+  },
   "CZW5JY": {
     "defaultMessage": "Messages",
     "description": "Header of the messages preview in the playground save-prompt-version modal"
@@ -4994,10 +4998,6 @@
   "DD/MkR": {
     "defaultMessage": "Estimated cost: {cost}",
     "description": "Accessible name for the ≈-prefixed cost value; {cost} is the plain dollar amount (no ≈ glyph) so screen readers announce it as \"Estimated cost: $X\" rather than reading the glyph literally"
-  },
-  "DEFki3": {
-    "defaultMessage": "Used by agents",
-    "description": "Agent plugin version detail used by agents tab"
   },
   "DEGkua": {
     "defaultMessage": "Filter by active status",
@@ -6666,6 +6666,10 @@
   "IXPpwQ": {
     "defaultMessage": "404: Resource not found",
     "description": "Generic 404 user-friendly error for the MLflow UI"
+  },
+  "IY34h3": {
+    "defaultMessage": "Last updated at: {timestamp}",
+    "description": "Agent Plugin parent last updated timestamp"
   },
   "IYeKVP": {
     "defaultMessage": "Dataset record expectations",
@@ -8395,6 +8399,10 @@
     "defaultMessage": "MLflow allows you to evaluate your GenAI applications using scorers. Scorers compute quality metrics like relevance, correctness, and custom assessments. Copy the code snippet below to run an evaluation, or visit the documentation for a more in-depth example.",
     "description": "Empty state description for the quality tab in overview page"
   },
+  "Nnpkyo": {
+    "defaultMessage": "Created by: {user}",
+    "description": "Agent Plugin parent creator"
+  },
   "Nnsm0p": {
     "defaultMessage": "All runs in this experiment have been filtered. Change or clear filters to view runs.",
     "description": "Empty state description text for experiment runs page when all runs have been filtered out"
@@ -8722,6 +8730,10 @@
   "OjfJqT": {
     "defaultMessage": "Pretty",
     "description": "Label for the pretty render mode in the model trace explorer inputs/outputs section"
+  },
+  "OkBRr4": {
+    "defaultMessage": "Status",
+    "description": "Agent Plugin member status header"
   },
   "OlI8fe": {
     "defaultMessage": "On Exceeded",
@@ -11758,6 +11770,10 @@
   "Y1eg9D": {
     "defaultMessage": "In progress",
     "description": "Model trace header > status label > in progress"
+  },
+  "Y2nFnU": {
+    "defaultMessage": "Registered at: {timestamp}",
+    "description": "Agent Plugin parent creation timestamp"
   },
   "Y3btxE": {
     "defaultMessage": "Toggle sort direction for {columnLabel}",

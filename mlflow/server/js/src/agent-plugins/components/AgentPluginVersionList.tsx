@@ -40,6 +40,11 @@ const AgentPluginVersionSummary = ({ version, isLatest }: { version: AgentPlugin
           </div>
         )}
       </div>
+      {version.status_reason && (
+        <Typography.Text size="sm" color="secondary" css={{ overflowWrap: 'anywhere' }}>
+          {version.status_reason}
+        </Typography.Text>
+      )}
       {version.creation_timestamp && (
         <Typography.Text size="sm" color="secondary">
           {Utils.formatTimestamp(version.creation_timestamp, intl)}

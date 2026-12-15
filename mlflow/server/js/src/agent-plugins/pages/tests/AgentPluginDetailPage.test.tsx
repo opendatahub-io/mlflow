@@ -8,6 +8,7 @@ import { getAjaxUrl } from '../../../common/utils/FetchUtils';
 import { QueryClient, QueryClientProvider } from '../../../common/utils/reactQueryHooks';
 import { testRoute, TestRouter } from '../../../common/utils/RoutingTestUtils';
 import { setupServer } from '../../../common/utils/setup-msw';
+import { SkillStatus, type SkillVersion } from '../../../skill-registry/types';
 import { setActiveWorkspace } from '../../../workspaces/utils/WorkspaceUtils';
 import {
   createMockAgentPlugin,
@@ -201,6 +202,54 @@ describe('AgentPluginDetailPage', () => {
     expect(screen.queryByRole('heading', { name: 'pr-workflow' })).not.toBeInTheDocument();
   });
 
+  it.each([
+    { status: 404, errorCode: 'RESOURCE_DOES_NOT_EXIST', title: 'Agent Plugin not found' },
+    { status: 403, errorCode: 'PERMISSION_DENIED', title: 'Permission denied' },
+  ])('shows the parent $status state without rendering version details', async ({ status, errorCode, title }) => {
+    server.use(
+      rest.get(getAjaxUrl(pluginEndpoint), (_req, res, ctx) =>
+        res(ctx.status(status), ctx.json({ error_code: errorCode, message: 'Could not read the agent plugin' })),
+      ),
+    );
+    renderPage();
+
+    expect(await screen.findByText(title)).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /^Viewing version / })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
+  });
+
+  it('recovers from a failed parent request when Retry is clicked', async () => {
+    server.use(
+      rest.get(getAjaxUrl(pluginEndpoint), (_req, res, ctx) =>
+        res.once(ctx.status(500), ctx.json({ error_code: 'INTERNAL_ERROR', message: 'Registry unavailable' })),
+      ),
+    );
+    renderPage();
+
+    expect(await screen.findByText('Failed to load agent plugin')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+    expect(await screen.findByRole('heading', { name: 'Viewing version 10.2.0' })).toBeInTheDocument();
+    expect(screen.queryByText('Failed to load agent plugin')).not.toBeInTheDocument();
+  });
+
+  it('shows an empty version rail for a plugin in the default organization with no versions', async () => {
+    const versionlessPlugin = createMockAgentPlugin({
+      name: 'local-tools',
+      organization: '',
+      latest_version: null,
+      status: null,
+      aliases: [],
+    });
+    server.use(...getMockedAgentPluginHandlers(versionlessPlugin, []));
+    renderPage('/agent-plugins/local-tools');
+
+    expect(await screen.findByRole('heading', { level: 2, name: /^local-tools\b/ })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'No versions' })).toBeInTheDocument();
+    expect(screen.getByText('No version to display.')).toBeInTheDocument();
+    expect(screen.queryByRole('row', { selected: true })).not.toBeInTheDocument();
+  });
+
   it('displays every available version exactly once, including drafts and deprecated versions', async () => {
     renderPage();
     await screen.findByRole('heading', { name: 'Viewing version 10.2.0' });
@@ -216,7 +265,7 @@ describe('AgentPluginDetailPage', () => {
     expect(within(screen.getByRole('row', { name: /^Version 2\.9\.0 / })).getByText('Deprecated')).toBeInTheDocument();
   });
 
-  it('orders versions by descending SemVer, not alphabetically or by creation time', async () => {
+  it('orders versions by descending SemVer', async () => {
     renderPage();
     await screen.findByRole('heading', { name: 'Viewing version 10.2.0' });
 
@@ -318,13 +367,6 @@ describe('AgentPluginDetailPage', () => {
     expect(getVersionLabels()).toHaveLength(6);
   });
 
-  it('shows when MLflow package files are unavailable to browse', async () => {
-    renderPage(`${detailRoute}?version=10.10.0`);
-    await userEvent.click(await screen.findByRole('tab', { name: 'Files' }));
-    const files = within(screen.getByRole('tabpanel', { name: 'Files' }));
-    expect(files.getByText("Package files aren't available to browse for this version.")).toBeInTheDocument();
-  });
-
   it('shows source details for external files and no file tree for assembled versions', async () => {
     const user = userEvent.setup();
     renderPage();
@@ -346,6 +388,18 @@ describe('AgentPluginDetailPage', () => {
     const assembled = await openFiles();
     expect(assembled.getByText(/Assembled versions have no package files/)).toBeInTheDocument();
     expect(assembled.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('opens a file preview from the MLflow package tree', async () => {
+    const user = userEvent.setup();
+    renderPage(`${detailRoute}?version=${minorDraftVersion.version}`);
+
+    await user.click(await screen.findByRole('tab', { name: 'Files' }));
+    const files = within(screen.getByRole('tabpanel', { name: 'Files' }));
+    await user.click(files.getByRole('button', { name: 'README.md' }));
+
+    const preview = within(await screen.findByRole('dialog', { name: 'README.md' }));
+    expect(preview.getByText('Sample package for the Files tab.')).toBeInTheDocument();
   });
 
   it('shows and copies the complete manifest for the selected version', async () => {
@@ -371,16 +425,39 @@ describe('AgentPluginDetailPage', () => {
   });
 
   it('shows members for the selected version and links to the pinned skill version', async () => {
+    const skillVersion: SkillVersion = {
+      name: 'triage',
+      organization: 'platform',
+      version: 2,
+      source_type: 'git',
+      source: latestVersion.source,
+      ref: latestVersion.ref,
+      subpath: 'plugins/incident-response/skills/triage',
+      digest: null,
+      status: SkillStatus.ACTIVE,
+      aliases: [],
+      tags: {},
+      created_by: null,
+      last_updated_by: null,
+      creation_timestamp: null,
+      last_updated_timestamp: null,
+    };
+    server.use(
+      rest.get(getAjaxUrl('ajax-api/3.0/mlflow/skills/@platform/triage/versions/2'), (_req, res, ctx) =>
+        res(ctx.json(skillVersion)),
+      ),
+    );
     renderPage();
     await userEvent.click(await screen.findByRole('tab', { name: 'Members' }));
 
     const skills = within(screen.getByRole('region', { name: 'Skills' }));
     expect(skills.getByText('1')).toBeInTheDocument();
-    expect(skills.getByRole('link', { name: '@platform/triage' })).toHaveAttribute(
+    expect(await skills.findByRole('link', { name: '@platform/triage' })).toHaveAttribute(
       'href',
       '/skills/@platform/triage?version=2',
     );
     expect(skills.getByRole('cell', { name: '2' })).toBeInTheDocument();
+    expect(skills.getByRole('cell', { name: 'Active' })).toBeInTheDocument();
 
     const mcp = within(screen.getByRole('region', { name: 'MCP servers' }));
     expect(mcp.getByText('2')).toBeInTheDocument();
@@ -415,6 +492,27 @@ describe('AgentPluginDetailPage', () => {
     renderPage(`${detailRoute}?version=typo`);
 
     expect(await screen.findByText('This version is no longer available.')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /^Viewing version / })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { status: 404, errorCode: 'RESOURCE_DOES_NOT_EXIST', message: 'This version is no longer available.' },
+    { status: 403, errorCode: 'PERMISSION_DENIED', message: 'You do not have permission to view this version.' },
+  ])('does not fall back to latest when the pinned version returns $status', async ({ status, errorCode, message }) => {
+    const pinnedVersion = '9.0.0';
+    server.use(
+      rest.get(getAjaxUrl(`${versionsEndpoint}/${pinnedVersion}`), (_req, res, ctx) =>
+        res(
+          ctx.status(status),
+          ctx.json({ error_code: errorCode, message: 'Could not read the agent plugin version' }),
+        ),
+      ),
+    );
+    renderPage(`${detailRoute}?version=${pinnedVersion}`);
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: '@platform/incident-response' })).toBeInTheDocument();
+    expect(screen.getByText('Version 10.2.0')).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: /^Viewing version / })).not.toBeInTheDocument();
   });
 

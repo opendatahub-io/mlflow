@@ -112,6 +112,12 @@ export const MCPRegistryApi = {
 
   // MCP Access Endpoint endpoints
 
+  getMCPAccessEndpointById: (endpointId: string): Promise<MCPAccessEndpoint> => {
+    return fetchAPI(
+      getAjaxUrl(`${BASE_URL}/endpoints/${encodeURIComponent(endpointId)}`),
+    ) as Promise<MCPAccessEndpoint>;
+  },
+
   createMCPAccessEndpoint: (name: string, request: CreateMCPAccessEndpointRequest): Promise<MCPAccessEndpoint> => {
     return fetchAPI(getAjaxUrl(`${BASE_URL}/${encodeURIComponent(name)}/endpoints`), {
       method: HTTPMethods.POST,

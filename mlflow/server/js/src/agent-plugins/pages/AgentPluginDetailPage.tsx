@@ -10,16 +10,20 @@ import {
   Button,
   DropdownMenu,
   OverflowIcon,
+  Typography,
 } from '@databricks/design-system';
 import { withErrorBoundary } from '../../common/utils/withErrorBoundary';
 import { FormattedMessage, useIntl } from 'react-intl';
 import { ScrollablePageWrapper } from '../../common/components/ScrollablePageWrapper';
 import ErrorUtils from '../../common/utils/ErrorUtils';
+import Utils from '../../common/utils/Utils';
 import { AgentPluginRegistryEmptyState } from '../components/AgentPluginsEmptyState';
 import { Link, useParams } from '../../common/utils/RoutingUtils';
 import AgentPluginRegistryRoutes from '../routes';
 import type { AgentPlugin } from '../types';
 import { RegistryStatusBadge } from '../../common/components/RegistryStatusBadge';
+import { AliasTag } from '../../common/components/AliasTag';
+import { flexColumnGapStyles, tagListStyles } from '../../common/styles/registry-styles';
 import { AgentPluginIcon } from '../components/AgentPluginIcon';
 import { AgentPluginTags } from '../components/AgentPluginTags';
 import { AgentPluginStatus } from '../types';
@@ -151,6 +155,63 @@ const AgentPluginDetailHeader = ({
       {Object.keys(plugin.tags).length > 0 && (
         <div css={{ paddingBlock: theme.spacing.xs }}>
           <AgentPluginTags tags={plugin.tags} wrap />
+        </div>
+      )}
+      {plugin.aliases.length > 0 && (
+        <div css={{ ...tagListStyles(theme), paddingBlock: theme.spacing.xs }}>
+          {plugin.aliases.map(({ alias }) => (
+            <AliasTag key={alias} value={alias} />
+          ))}
+        </div>
+      )}
+      {(plugin.creation_timestamp != null ||
+        plugin.created_by ||
+        plugin.last_updated_timestamp != null ||
+        plugin.last_updated_by) && (
+        <div
+          css={{
+            ...flexColumnGapStyles(theme, theme.spacing.xs),
+            paddingBlock: theme.spacing.xs,
+            marginTop: theme.spacing.xs,
+            overflowWrap: 'anywhere',
+          }}
+        >
+          {plugin.creation_timestamp != null && (
+            <Typography.Text size="sm" color="secondary">
+              <FormattedMessage
+                defaultMessage="Registered at: {timestamp}"
+                description="Agent Plugin parent creation timestamp"
+                values={{ timestamp: Utils.formatTimestamp(plugin.creation_timestamp, intl) }}
+              />
+            </Typography.Text>
+          )}
+          {plugin.created_by && (
+            <Typography.Text size="sm" color="secondary">
+              <FormattedMessage
+                defaultMessage="Created by: {user}"
+                description="Agent Plugin parent creator"
+                values={{ user: plugin.created_by }}
+              />
+            </Typography.Text>
+          )}
+          {plugin.last_updated_timestamp != null && (
+            <Typography.Text size="sm" color="secondary">
+              <FormattedMessage
+                defaultMessage="Last updated at: {timestamp}"
+                description="Agent Plugin parent last updated timestamp"
+                values={{ timestamp: Utils.formatTimestamp(plugin.last_updated_timestamp, intl) }}
+              />
+            </Typography.Text>
+          )}
+          {plugin.last_updated_by && (
+            <Typography.Text size="sm" color="secondary">
+              <FormattedMessage
+                defaultMessage="Last updated by: {user}"
+                description="Agent Plugin parent last updater"
+                values={{ user: plugin.last_updated_by }}
+              />
+            </Typography.Text>
+          )}
         </div>
       )}
     </>

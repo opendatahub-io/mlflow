@@ -8,13 +8,21 @@ import {
   Typography,
   useDesignSystemTheme,
 } from '@databricks/design-system';
-import { FormattedMessage, FormattedNumber } from 'react-intl';
+import { FormattedMessage, FormattedNumber, useIntl } from 'react-intl';
 
 import { Link } from '../../../common/utils/RoutingUtils';
 import SkillRegistryRoutes from '../../../skill-registry/routes';
-import { formatSkillIdentity, parsePinnedSkillUri } from '../../../skill-registry/utils';
+import {
+  formatSkillIdentity,
+  formatSkillStatusLabel,
+  parsePinnedSkillUri,
+  STATUS_TAG_COLOR,
+} from '../../../skill-registry/utils';
 import type { AgentPluginVersion } from '../../types';
 import { emptyValuePlaceholder } from '../const';
+import { MCPStatus } from '@mlflow/mlflow/src/mcp-registry/types';
+import { useSkillVersionQuery } from '@mlflow/mlflow/src/skill-registry/hooks/useSkillVersionsQuery';
+import { formatStatusLabel, STATUS_TAG_COLOR as MCP_STATUS_TAG_COLOR } from '@mlflow/mlflow/src/mcp-registry/utils';
 
 const memberLinkStyles = {
   // Override Du Bois typography's nested link colors, including hover and focus.
@@ -24,7 +32,13 @@ const memberLinkStyles = {
 };
 
 const SkillMemberRow = ({ uri }: { uri: string }) => {
+  const intl = useIntl();
   const pinned = parsePinnedSkillUri(uri);
+  const { data: skill, error } = useSkillVersionQuery(pinned?.name ?? '', pinned?.organization, pinned?.version);
+
+  if (!pinned || !skill || error) {
+    return null;
+  }
 
   return (
     <TableRow>
@@ -44,20 +58,46 @@ const SkillMemberRow = ({ uri }: { uri: string }) => {
         </Tag>
       </TableCell>
       <TableCell>{pinned?.version ?? emptyValuePlaceholder}</TableCell>
+      <TableCell>
+        <Tag
+          componentId="mlflow.agent_plugin_registry.detail.members.skill_status"
+          color={STATUS_TAG_COLOR[skill.status]}
+        >
+          {formatSkillStatusLabel(intl, skill.status)}
+        </Tag>
+      </TableCell>
     </TableRow>
   );
 };
 
-const MCPServerMemberRow = ({ name }: { name: string }) => (
-  <TableRow>
-    <TableCell>
-      <Tag color="teal" componentId="mlflow.agent_plugin_registry.detail.members.mcp_name">
-        {name}
-      </Tag>
-    </TableCell>
-    <TableCell>{emptyValuePlaceholder}</TableCell>
-  </TableRow>
-);
+const MCPServerMemberRow = ({ name }: { name: string }) => {
+  // Use useMCPAccessEndpointByIdQuery(member.endpoint_id) for metadata and the registry link once the route is available.
+  const showSampleMetadata = process.env['NODE_ENV'] === 'development';
+  const sampleStatus = MCPStatus.ACTIVE;
+
+  return (
+    <TableRow>
+      <TableCell>
+        <Tag color="teal" componentId="mlflow.agent_plugin_registry.detail.members.mcp_name">
+          {name}
+        </Tag>
+      </TableCell>
+      <TableCell>{showSampleMetadata ? '1.0.0' : emptyValuePlaceholder}</TableCell>
+      <TableCell>
+        {showSampleMetadata ? (
+          <Tag
+            componentId="mlflow.agent_plugin_registry.detail.members.mcp_status"
+            color={MCP_STATUS_TAG_COLOR[sampleStatus]}
+          >
+            {formatStatusLabel(sampleStatus)}
+          </Tag>
+        ) : (
+          emptyValuePlaceholder
+        )}
+      </TableCell>
+    </TableRow>
+  );
+};
 
 const MemberTable = ({
   headingId,
@@ -97,6 +137,9 @@ const MemberTable = ({
                 defaultMessage="Pinned version"
                 description="Agent Plugin member pinned version column header"
               />
+            </TableHeader>
+            <TableHeader componentId="mlflow.agent_plugin_registry.detail.members.status_header">
+              <FormattedMessage defaultMessage="Status" description="Agent Plugin member status header" />
             </TableHeader>
           </TableRow>
           {rows}

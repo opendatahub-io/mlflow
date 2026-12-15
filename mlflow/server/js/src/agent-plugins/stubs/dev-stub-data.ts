@@ -78,6 +78,7 @@ export const agentPluginDevEntries: AgentPluginDevEntry[] = [
     {
       version: '1.1.0',
       status: AgentPluginStatus.DEPRECATED,
+      status_reason: 'Use 1.2.0 for updated desktop tools',
       source_type: 'mlflow',
       source: 'mlflow-artifacts:/agent-plugins/local-tools/dev-upload-1-1-0',
       created_by: 'bob@example.com',
@@ -85,6 +86,7 @@ export const agentPluginDevEntries: AgentPluginDevEntry[] = [
     {
       version: '1.0.0',
       status: AgentPluginStatus.DEPRECATED,
+      status_reason: 'Retired the original internal package',
       source_type: 'mlflow',
       source: 'mlflow-artifacts:/agent-plugins/local-tools/dev-upload',
       created_by: null,
@@ -129,6 +131,30 @@ export const agentPluginDevEntries: AgentPluginDevEntry[] = [
       status_reason: 'Use incident-response instead',
       source_type: 'zip',
       source: 'https://example.com/plugins/legacy-tools.zip',
+    },
+  ),
+  createEntry(
+    { name: 'setup-slack', organization: 'acme', description: 'Code review tools from a Git repository' },
+    {
+      source_type: 'git',
+      source: 'https://github.com/acme/plugins.git',
+      ref: 'v1.0.0',
+      subpath: 'plugins/repo-review',
+      skills: Array.from({ length: 10 }, (_) => `skills:/setup-slack-mcp/1`),
+      mcp_servers: Object.fromEntries(
+        Array.from({ length: 10 }, (_, index) => [
+          `review-server-${index + 1}`,
+          { endpoint_id: `ae-${(index + 1).toString(16).padStart(32, '0')}` },
+        ]),
+      ),
+    },
+  ),
+  createEntry(
+    { name: 'release-toolkit', organization: 'platform', description: 'Release tools distributed as a ZIP archive' },
+    {
+      source_type: 'zip',
+      source: 'https://example.com/plugins/release-toolkit-1.0.0.zip',
+      subpath: 'release-toolkit',
     },
   ),
   createEntry(
