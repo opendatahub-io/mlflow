@@ -2,8 +2,8 @@ import type { ReactNode } from 'react';
 import { Typography } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from 'react-intl';
 
-import { RegistryFileBrowser } from '../../../common/components/RegistryFileBrowser';
-import { RegistryFileTextPreview } from '../../../common/components/RegistryFileTextPreview';
+import { FileBrowser } from '../../../common/components/registry/FileBrowser';
+import { FileTextPreview } from '../../../common/components/registry/FileTextPreview';
 import { buildRegistryFileTree } from '../../../common/utils/registryFiles';
 import { AgentPluginSourceType, type AgentPluginVersion } from '../../types';
 
@@ -53,11 +53,11 @@ const AgentPluginVersionDetailFiles = ({
   // Stubs for now until backend is wired in
   if (version.source_type === AgentPluginSourceType.MLflow) {
     return (
-      <RegistryFileBrowser
+      <FileBrowser
         nodes={exampleFiles}
         componentId="mlflow.agent_plugin_registry.detail.files.preview"
         renderPreview={({ path, content }) => (
-          <RegistryFileTextPreview
+          <FileTextPreview
             path={path}
             content={content}
             componentId="mlflow.agent_plugin_registry.detail.files.copy"

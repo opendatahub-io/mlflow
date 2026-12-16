@@ -2,8 +2,8 @@ import type { ReactNode } from 'react';
 import { CopyIcon, useDesignSystemTheme } from '@databricks/design-system';
 import { CodeSnippet, type CodeSnippetLanguage } from '@databricks/web-shared/snippet';
 
-import { CopyButton } from '../../shared/building_blocks/CopyButton';
-import { getPreviewLanguage } from '../utils/registryFiles';
+import { CopyButton } from '../../../shared/building_blocks/CopyButton';
+import { getPreviewLanguage } from '../../utils/registryFiles';
 
 export const FilePreviewFrame = ({ children }: { children: ReactNode }) => {
   const { theme } = useDesignSystemTheme();
@@ -77,7 +77,7 @@ export const FileCopyOverlay = ({
   );
 };
 
-export const RegistryFileTextPreview = ({
+export const FileTextPreview = ({
   path,
   content,
   componentId,

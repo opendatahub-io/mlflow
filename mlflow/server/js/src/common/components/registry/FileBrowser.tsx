@@ -10,7 +10,7 @@ import {
   useDesignSystemTheme,
 } from '@databricks/design-system';
 
-import { formatFileSize, type RegistryFile, type RegistryFileTreeNode } from '../utils/registryFiles';
+import { formatFileSize, type RegistryFile, type RegistryFileTreeNode } from '../../utils/registryFiles';
 
 const onActivate = (action: () => void) => (event: KeyboardEvent) => {
   if (event.key === 'Enter' || event.key === ' ') {
@@ -105,7 +105,7 @@ const FileTree = <File extends RegistryFile>({
   return <>{renderNodes(nodes, 0)}</>;
 };
 
-export const RegistryFileBrowser = <File extends RegistryFile>({
+export const FileBrowser = <File extends RegistryFile>({
   nodes,
   featuredPath,
   componentId,

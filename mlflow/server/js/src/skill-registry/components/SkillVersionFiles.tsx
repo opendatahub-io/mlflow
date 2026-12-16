@@ -11,13 +11,13 @@ import {
 } from '@databricks/design-system';
 import { FormattedMessage, useIntl } from 'react-intl';
 
-import { RegistryFileBrowser } from '../../common/components/RegistryFileBrowser';
+import { FileBrowser } from '../../common/components/registry/FileBrowser';
 import {
   FileCopyOverlay,
   FilePreviewFrame,
   FileTextSnippet,
-  RegistryFileTextPreview,
-} from '../../common/components/RegistryFileTextPreview';
+  FileTextPreview,
+} from '../../common/components/registry/FileTextPreview';
 import { CopyButton } from '../../shared/building_blocks/CopyButton';
 import { GenAIMarkdownRenderer } from '../../shared/web-shared/genai-markdown-renderer';
 import { sanitizeHref } from '../../common/utils/registryIcons';
@@ -40,7 +40,7 @@ const isMarkdownFile = (path: string) => /\.(md|markdown)$/i.test(path);
 const RawFile = ({ path, content }: { path: string; content: string }) => {
   const intl = useIntl();
   return (
-    <RegistryFileTextPreview
+    <FileTextPreview
       path={path}
       content={content}
       componentId="mlflow.skill_registry.detail.version.files.copy"
@@ -245,7 +245,7 @@ const StoredSkillFiles = ({ artifactPath }: { artifactPath: string }) => {
     );
   }
   return (
-    <RegistryFileBrowser
+    <FileBrowser
       nodes={tree}
       featuredPath={SKILL_MANIFEST_FILE}
       componentId="mlflow.skill_registry.detail.version.files.preview"
