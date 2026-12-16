@@ -9,6 +9,7 @@ from unittest import mock
 import pytest
 from click.testing import CliRunner
 
+import mlflow
 from mlflow.cli import cli
 from mlflow.entities import GitSource, IntrospectedSkill, SkillSourceType, ZipSource
 from mlflow.exceptions import MlflowException
@@ -301,6 +302,43 @@ def test_zip_preview_extracts_selected_package(plugin_source, tmp_path):
     assert preview.source_type == SkillSourceType.ZIP
     assert preview.plugin_name == "review-tools"
     assert preview.skills == [IntrospectedSkill("review", "skills/review")]
+
+
+def test_run_subpath_cannot_select_a_different_plugin(tmp_path):
+    for directory, name in [("c", "wrong-plugin"), ("c#-tools/c", "selected-plugin")]:
+        root = tmp_path / directory
+        root.mkdir(parents=True)
+        (root / "plugin.json").write_text(json.dumps({"$schema": PLUGIN_SCHEMA, "name": name}))
+    with mlflow.start_run() as run:
+        mlflow.log_artifacts(str(tmp_path), artifact_path="external")
+    source = f"runs:/{run.info.run_id}/external"
+
+    with pytest.raises(MlflowException, match="artifact path") as error:
+        introspect_agent_plugin(source=source, subpath="c#-tools/c")
+    assert error.value.error_code == "INVALID_PARAMETER_VALUE"
+    result = CliRunner().invoke(
+        cli, ["agent-plugins", "introspect", "--source", source, "--subpath", "c#-tools/c"]
+    )
+    assert result.exit_code == 1
+    assert result.stdout == ""
+    assert "artifact path" in result.stderr
+
+
+def test_model_subpath_matches_full_artifact_uri(plugin_source):
+    client = MlflowClient()
+    client.create_registered_model("example")
+    version = client.create_model_version("example", plugin_source.as_uri())
+    source = f"models:/example/{version.version}"
+    subpath = "packages/plugin"
+
+    preview = introspect_agent_plugin(source=source, subpath=subpath)
+    assert preview.plugin_name == "review-tools"
+    assert preview == introspect_agent_plugin(source=f"{source}/{subpath}")
+    result = CliRunner().invoke(
+        cli, ["agent-plugins", "introspect", "--source", source, "--subpath", subpath]
+    )
+    assert result.exit_code == 0
+    assert json.loads(result.stdout) == json.loads(json.dumps(asdict(preview)))
 
 
 def test_existing_artifact_preview_downloads_without_mutations(plugin_source):

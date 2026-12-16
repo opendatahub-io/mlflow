@@ -293,7 +293,8 @@ def test_remote_sources_preserve_pointers_and_cleanup(
     plugin_source, source, kwargs, source_type, pointer, ref, fetcher, inspection_fails
 ):
     def fetch(*args, **kwargs):
-        return Path(shutil.copytree(plugin_source, args[-1]))
+        base = Path(shutil.copytree(plugin_source, args[-1]))
+        return base / "packages/plugin" if source_type == SkillSourceType.MLFLOW else base
 
     with mock.patch(f"mlflow.genai.skill_content.fetchers.{fetcher}", side_effect=fetch) as remote:
         if inspection_fails:
