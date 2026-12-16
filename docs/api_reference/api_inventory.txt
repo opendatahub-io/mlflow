@@ -32,6 +32,8 @@ mlflow.client.MlflowClient
 mlflow.client.MlflowClient.add_dataset_to_experiments
 mlflow.client.MlflowClient.bulk_register_skills
 mlflow.client.MlflowClient.copy_model_version
+mlflow.client.MlflowClient.create_agent_plugin
+mlflow.client.MlflowClient.create_agent_plugin_version
 mlflow.client.MlflowClient.create_dataset
 mlflow.client.MlflowClient.create_experiment
 mlflow.client.MlflowClient.create_logged_model
@@ -47,6 +49,11 @@ mlflow.client.MlflowClient.create_skill
 mlflow.client.MlflowClient.create_skill_version
 mlflow.client.MlflowClient.create_webhook
 mlflow.client.MlflowClient.create_workspace
+mlflow.client.MlflowClient.delete_agent_plugin
+mlflow.client.MlflowClient.delete_agent_plugin_alias
+mlflow.client.MlflowClient.delete_agent_plugin_tag
+mlflow.client.MlflowClient.delete_agent_plugin_version
+mlflow.client.MlflowClient.delete_agent_plugin_version_tag
 mlflow.client.MlflowClient.delete_dataset
 mlflow.client.MlflowClient.delete_dataset_tag
 mlflow.client.MlflowClient.delete_experiment
@@ -85,9 +92,13 @@ mlflow.client.MlflowClient.download_artifacts
 mlflow.client.MlflowClient.end_span
 mlflow.client.MlflowClient.end_trace
 mlflow.client.MlflowClient.finalize_logged_model
+mlflow.client.MlflowClient.get_agent_plugin
+mlflow.client.MlflowClient.get_agent_plugin_version
+mlflow.client.MlflowClient.get_agent_plugin_version_by_alias
 mlflow.client.MlflowClient.get_dataset
 mlflow.client.MlflowClient.get_experiment
 mlflow.client.MlflowClient.get_experiment_by_name
+mlflow.client.MlflowClient.get_latest_agent_plugin_version
 mlflow.client.MlflowClient.get_latest_mcp_server_version
 mlflow.client.MlflowClient.get_latest_skill_version
 mlflow.client.MlflowClient.get_latest_versions
@@ -149,6 +160,8 @@ mlflow.client.MlflowClient.rename_experiment
 mlflow.client.MlflowClient.rename_registered_model
 mlflow.client.MlflowClient.restore_experiment
 mlflow.client.MlflowClient.restore_run
+mlflow.client.MlflowClient.search_agent_plugin_versions
+mlflow.client.MlflowClient.search_agent_plugins
 mlflow.client.MlflowClient.search_datasets
 mlflow.client.MlflowClient.search_experiments
 mlflow.client.MlflowClient.search_logged_models
@@ -163,6 +176,9 @@ mlflow.client.MlflowClient.search_runs
 mlflow.client.MlflowClient.search_skill_versions
 mlflow.client.MlflowClient.search_skills
 mlflow.client.MlflowClient.search_traces
+mlflow.client.MlflowClient.set_agent_plugin_alias
+mlflow.client.MlflowClient.set_agent_plugin_tag
+mlflow.client.MlflowClient.set_agent_plugin_version_tag
 mlflow.client.MlflowClient.set_dataset_tags
 mlflow.client.MlflowClient.set_experiment_tag
 mlflow.client.MlflowClient.set_logged_model_tags
@@ -186,6 +202,8 @@ mlflow.client.MlflowClient.start_trace
 mlflow.client.MlflowClient.test_webhook
 mlflow.client.MlflowClient.transition_model_version_stage
 mlflow.client.MlflowClient.unlink_traces_from_run
+mlflow.client.MlflowClient.update_agent_plugin
+mlflow.client.MlflowClient.update_agent_plugin_version
 mlflow.client.MlflowClient.update_mcp_access_endpoint
 mlflow.client.MlflowClient.update_mcp_server
 mlflow.client.MlflowClient.update_mcp_server_version
@@ -1207,6 +1225,7 @@ mlflow.genai.optimize_prompt
 mlflow.genai.optimize_prompts
 mlflow.genai.pull
 mlflow.genai.refresh_mcp_server_version_tools
+mlflow.genai.register_agent_plugin
 mlflow.genai.register_mcp_server
 mlflow.genai.register_mcp_server_from_url
 mlflow.genai.register_prompt
@@ -1588,6 +1607,7 @@ mlflow.genai.scorers.trulens.scorers.agent_trace.PlanAdherence
 mlflow.genai.scorers.trulens.scorers.agent_trace.PlanQuality
 mlflow.genai.scorers.trulens.scorers.agent_trace.ToolCalling
 mlflow.genai.scorers.trulens.scorers.agent_trace.ToolSelection
+mlflow.genai.search_agent_plugins
 mlflow.genai.search_datasets
 mlflow.genai.search_issues
 mlflow.genai.search_mcp_access_endpoints

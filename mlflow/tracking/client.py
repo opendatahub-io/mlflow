@@ -49,6 +49,8 @@ from mlflow.entities import (
     Workspace,
     WorkspaceDeletionMode,
 )
+from mlflow.entities.agent_plugin import AgentPlugin
+from mlflow.entities.agent_plugin_version import AgentPluginVersion
 from mlflow.entities.mcp_access_endpoint import MCPAccessEndpoint
 from mlflow.entities.mcp_server import MCPRemoteTransportType, MCPServer, MCPStatus, MCPTool
 from mlflow.entities.mcp_server_version import ConnectOptionSettings, MCPServerVersion
@@ -152,6 +154,7 @@ from mlflow.utils.mlflow_tags import (
     MLFLOW_LOGGED_IMAGES,
     MLFLOW_PARENT_RUN_ID,
 )
+from mlflow.utils.semver_utils import normalize_semver
 from mlflow.utils.time import get_current_time_millis
 from mlflow.utils.uri import (
     is_databricks_unity_catalog_uri,
@@ -7106,6 +7109,217 @@ class MlflowClient:
 
     def delete_mcp_server_alias(self, name: str, alias: str) -> None:
         self._tracking_client.store.delete_mcp_server_alias(name=name, alias=alias)
+
+    # ---------------------------------------------------------------------------
+    # Agent Plugin Registry
+    # ---------------------------------------------------------------------------
+
+    def create_agent_plugin(
+        self,
+        *,
+        name: str,
+        organization: str = "",
+        description: str | None = None,
+        icons: list[RegistryIcon] | None = None,
+    ) -> AgentPlugin:
+        """Create an Agent Plugin parent in the current workspace."""
+        return self._tracking_client.store.create_agent_plugin(
+            name=name, organization=organization, description=description, icons=icons
+        )
+
+    def get_agent_plugin(self, *, name: str, organization: str = "") -> AgentPlugin:
+        """Get the Agent Plugin and its latest eligible version's asset counts."""
+        return self._tracking_client.store.get_agent_plugin(name=name, organization=organization)
+
+    def update_agent_plugin(
+        self,
+        *,
+        name: str,
+        organization: str = "",
+        description: str | None = NOT_SET,
+        icons: list[RegistryIcon] | None = NOT_SET,
+    ) -> AgentPlugin:
+        """Update plugin metadata. Omitted fields are preserved and explicit None clears them."""
+        return self._tracking_client.store.update_agent_plugin(
+            name=name, organization=organization, description=description, icons=icons
+        )
+
+    def create_agent_plugin_version(
+        self,
+        *,
+        name: str,
+        organization: str = "",
+        version: str | None = None,
+        plugin_json: dict[str, Any] | None = None,
+        skills: list[str] | None = None,
+        mcp_servers: dict[str, MCPAccessEndpoint] | None = None,
+        source: GitSource | OCISource | ZipSource | str | None = None,
+        status: str = "active",
+        status_reason: str | None = None,
+    ) -> AgentPluginVersion:
+        """Create a semantic version under an existing plugin parent from a manifest or members."""
+        from mlflow.genai.agent_plugins import _agent_plugin_version_fields
+
+        fields = _agent_plugin_version_fields(
+            name=name,
+            version=version,
+            plugin_json=plugin_json,
+            skills=skills,
+            mcp_servers=mcp_servers,
+            source=source,
+            status=status,
+            status_reason=status_reason,
+        )
+        return self._tracking_client.store.create_agent_plugin_version(
+            organization=organization, **fields
+        )
+
+    def search_agent_plugins(
+        self,
+        *,
+        filter_string: str | None = None,
+        max_results: int = 100,
+        order_by: list[str] | None = None,
+        page_token: str | None = None,
+    ) -> PagedList[AgentPlugin]:
+        """Search plugin parents by metadata or MCP member predicates."""
+        return self._tracking_client.store.search_agent_plugins(
+            filter_string=filter_string,
+            max_results=max_results,
+            order_by=order_by,
+            page_token=page_token,
+        )
+
+    def delete_agent_plugin(
+        self, *, name: str, organization: str = "", cascade: bool = False
+    ) -> None:
+        """Hard-delete a plugin. Set cascade to also delete eligible Skill members."""
+        self._tracking_client.store.delete_agent_plugin(
+            name=name, organization=organization, cascade=cascade
+        )
+
+    def get_agent_plugin_version(
+        self, *, name: str, version: str, organization: str = ""
+    ) -> AgentPluginVersion:
+        """Get a specific immutable plugin version."""
+        return self._tracking_client.store.get_agent_plugin_version(
+            name=name, version=normalize_semver(version), organization=organization
+        )
+
+    def get_agent_plugin_version_by_alias(
+        self, *, name: str, alias: str, organization: str = ""
+    ) -> AgentPluginVersion:
+        """Resolve a plugin alias to its version."""
+        return self._tracking_client.store.get_agent_plugin_version_by_alias(
+            name=name, alias=alias, organization=organization
+        )
+
+    def get_latest_agent_plugin_version(
+        self, *, name: str, organization: str = ""
+    ) -> AgentPluginVersion:
+        """Get the latest eligible plugin version."""
+        return self._tracking_client.store.get_latest_agent_plugin_version(
+            name=name, organization=organization
+        )
+
+    def search_agent_plugin_versions(
+        self,
+        *,
+        name: str,
+        organization: str = "",
+        filter_string: str | None = None,
+        max_results: int = 100,
+        order_by: list[str] | None = None,
+        page_token: str | None = None,
+    ) -> PagedList[AgentPluginVersion]:
+        """Search versions of one plugin with server-side filtering and pagination."""
+        return self._tracking_client.store.search_agent_plugin_versions(
+            name=name,
+            organization=organization,
+            filter_string=filter_string,
+            max_results=max_results,
+            order_by=order_by,
+            page_token=page_token,
+        )
+
+    def update_agent_plugin_version(
+        self,
+        *,
+        name: str,
+        version: str,
+        organization: str = "",
+        status: str | None = NOT_SET,
+        status_reason: str | None = NOT_SET,
+    ) -> AgentPluginVersion:
+        """Update lifecycle metadata. Omit a field to leave it to the server's lifecycle rules."""
+        if status is None:
+            raise MlflowException.invalid_parameter_value("Plugin status cannot be None.")
+        return self._tracking_client.store.update_agent_plugin_version(
+            name=name,
+            version=normalize_semver(version),
+            organization=organization,
+            status=status,
+            status_reason=status_reason,
+        )
+
+    def delete_agent_plugin_version(
+        self, *, name: str, version: str, organization: str = "", status_reason: str | None = None
+    ) -> None:
+        """Soft-delete a version with an optional reason."""
+        self._tracking_client.store.delete_agent_plugin_version(
+            name=name,
+            version=normalize_semver(version),
+            organization=organization,
+            status_reason=status_reason,
+        )
+
+    def set_agent_plugin_tag(
+        self, *, name: str, key: str, value: str, organization: str = ""
+    ) -> None:
+        """Set a tag on the plugin parent."""
+        self._tracking_client.store.set_agent_plugin_tag(
+            name=name, key=key, value=value, organization=organization
+        )
+
+    def delete_agent_plugin_tag(self, *, name: str, key: str, organization: str = "") -> None:
+        """Delete a tag from the plugin parent."""
+        self._tracking_client.store.delete_agent_plugin_tag(
+            name=name, key=key, organization=organization
+        )
+
+    def set_agent_plugin_version_tag(
+        self, *, name: str, version: str, key: str, value: str, organization: str = ""
+    ) -> None:
+        """Set a tag on one plugin version."""
+        self._tracking_client.store.set_agent_plugin_version_tag(
+            name=name,
+            version=normalize_semver(version),
+            key=key,
+            value=value,
+            organization=organization,
+        )
+
+    def delete_agent_plugin_version_tag(
+        self, *, name: str, version: str, key: str, organization: str = ""
+    ) -> None:
+        """Delete a tag from one plugin version."""
+        self._tracking_client.store.delete_agent_plugin_version_tag(
+            name=name, version=normalize_semver(version), key=key, organization=organization
+        )
+
+    def set_agent_plugin_alias(
+        self, *, name: str, alias: str, version: str, organization: str = ""
+    ) -> None:
+        """Point an alias at a plugin version."""
+        self._tracking_client.store.set_agent_plugin_alias(
+            name=name, alias=alias, version=normalize_semver(version), organization=organization
+        )
+
+    def delete_agent_plugin_alias(self, *, name: str, alias: str, organization: str = "") -> None:
+        """Delete a plugin alias."""
+        self._tracking_client.store.delete_agent_plugin_alias(
+            name=name, alias=alias, organization=organization
+        )
 
     # ---------------------------------------------------------------------------
     # Skill Registry

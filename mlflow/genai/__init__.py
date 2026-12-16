@@ -15,6 +15,7 @@ from mlflow.genai import (
     judges,
     scorers,
 )
+from mlflow.genai.agent_plugins import register_agent_plugin, search_agent_plugins
 from mlflow.genai.agent_tester import test_agent
 from mlflow.genai.datasets import (
     EvaluationDatasetVersion,
@@ -106,6 +107,8 @@ from mlflow.tracing.utils.session_hierarchy import set_session_hierarchy
 __all__ = [
     "import_skills",
     "pull",
+    "register_agent_plugin",
+    "search_agent_plugins",
     "register_skill",
     "search_skills",
     "datasets",
