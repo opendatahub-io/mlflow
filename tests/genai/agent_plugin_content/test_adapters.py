@@ -310,6 +310,19 @@ def test_claude_unicode_paths_match_materialized_tree(tmp_path, snapshot, skill_
     assert preview.skills == [IntrospectedSkill("review", actual_path.as_posix())]
 
 
+def test_claude_skill_path_rejects_wrong_case(tmp_path):
+    write_skill(tmp_path, "Extra/demo", "demo")
+    write_manifest(
+        tmp_path, {"name": "claude", "skills": "./extra/demo"}, ".claude-plugin/plugin.json"
+    )
+
+    with load_plugin_content(str(tmp_path)) as content:
+        with pytest.raises(MlflowException, match="does not exist") as exc:
+            inspect_plugin(content)
+
+    assert exc.value.error_code == "RESOURCE_DOES_NOT_EXIST"
+
+
 @pytest.mark.parametrize("forms", [("NFC", "NFD"), ("NFD", "NFC")])
 def test_claude_unicode_path_rejects_ambiguous_matches(tmp_path, forms):
     write_skill(tmp_path, "café", "review")

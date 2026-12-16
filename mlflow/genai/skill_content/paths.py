@@ -135,16 +135,22 @@ def ensure_within(root: Path, target: Path) -> Path:
     return resolved_target
 
 
-def resolve_contained(root: str | os.PathLike[str], subpath: str | None) -> Path:
+def resolve_contained(
+    root: str | os.PathLike[str], subpath: str | None, *, exact: bool = False
+) -> Path:
     """
     Resolve ``subpath`` under ``root`` and prove containment.
 
+    Set ``exact=True`` for paths from the filesystem to preserve whitespace in directory names.
     Every segment is checked as it is traversed so a symbolic link inside the tree cannot
     redirect the lookup outside of ``root``. The resolved path must be an existing directory.
     """
     root_path = Path(root)
     _require_plain_directory(root_path)
-    normalized = normalize_subpath(subpath)
+    if exact and subpath is not None:
+        normalized = canonical_relative_path(subpath)
+    else:
+        normalized = normalize_subpath(subpath)
     if normalized is None:
         return root_path
     current = root_path

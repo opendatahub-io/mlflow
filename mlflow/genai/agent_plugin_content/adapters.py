@@ -29,7 +29,7 @@ from mlflow.genai.agent_plugin_content.validation import (
 from mlflow.genai.skill_content.errors import content_unreadable, invalid_content
 from mlflow.genai.skill_content.paths import canonical_relative_path, resolve_contained
 from mlflow.genai.skill_content.skill_md import SKILL_MANIFEST_FILE
-from mlflow.protos.databricks_pb2 import ErrorCode
+from mlflow.protos.databricks_pb2 import RESOURCE_DOES_NOT_EXIST, ErrorCode
 
 _CLAUDE_MANIFEST = ".claude-plugin/plugin.json"
 _SHARED_METADATA_FIELDS = (
@@ -121,7 +121,10 @@ def _resolve_claude_skill_path(root: Path, relative: str) -> Path:
             raise content_unreadable(directory.relative_to(root).as_posix(), e) from None
         match matches:
             case []:
-                candidate = directory / segment
+                raise MlflowException(
+                    f"Subpath '{relative}' does not exist in the fetched content.",
+                    error_code=RESOURCE_DOES_NOT_EXIST,
+                )
             case [name]:
                 candidate = directory / name
             case _:

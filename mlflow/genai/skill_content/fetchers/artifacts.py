@@ -92,6 +92,9 @@ def fetch_mlflow_artifacts(
     ``subpath`` is given only that directory is downloaded. Return its actual location, since
     repositories may preserve the full relative path or only its final component.
     """
+    # Query and fragment delimiters can silently change which directory the repository reads.
+    if "?" in uri or "#" in uri:
+        raise invalid_content("Invalid MLflow artifact path. The source cannot contain '?' or '#'.")
     prefix = normalize_subpath(subpath)
     artifact_uri = _artifact_child_uri(uri, prefix) if prefix else uri
     dest.mkdir(parents=True, exist_ok=True)
@@ -116,4 +119,4 @@ def fetch_mlflow_artifacts(
         raise invalid_content("MLflow artifact download is outside the destination.") from None
     if not downloaded.is_dir():
         raise invalid_content(f"MLflow artifact source '{uri}' must be a directory, not a file.")
-    return resolve_contained(dest, relative.as_posix() if relative.parts else None)
+    return resolve_contained(dest, relative.as_posix() if relative.parts else None, exact=True)

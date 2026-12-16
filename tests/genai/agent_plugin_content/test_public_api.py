@@ -358,24 +358,45 @@ def test_zip_preview_extracts_selected_package(plugin_source, tmp_path):
     assert preview.skills == [IntrospectedSkill("review", "skills/review")]
 
 
-def test_run_subpath_cannot_select_a_different_plugin(tmp_path):
-    for directory, name in [("c", "wrong-plugin"), ("c#-tools/c", "selected-plugin")]:
+@pytest.mark.parametrize(
+    ("suffix", "subpath"),
+    [
+        ("", "c#-tools/wanted"),
+        ("/c#-tools", "wanted"),
+        ("/c#-tools/wanted", None),
+        ("/c?-tools", "wanted"),
+        ("/c?-tools/wanted", None),
+    ],
+)
+def test_run_uri_cannot_select_a_different_plugin(tmp_path, suffix, subpath):
+    for directory, name in [("c", "wrong-plugin"), ("c#-tools/wanted", "selected-plugin")]:
         root = tmp_path / directory
         root.mkdir(parents=True)
         (root / "plugin.json").write_text(json.dumps({"$schema": PLUGIN_SCHEMA, "name": name}))
     with mlflow.start_run() as run:
         mlflow.log_artifacts(str(tmp_path), artifact_path="external")
-    source = f"runs:/{run.info.run_id}/external"
+    source = f"runs:/{run.info.run_id}/external{suffix}"
 
     with pytest.raises(MlflowException, match="artifact path") as error:
-        introspect_agent_plugin(source=source, subpath="c#-tools/c")
+        introspect_agent_plugin(source=source, subpath=subpath)
     assert error.value.error_code == "INVALID_PARAMETER_VALUE"
-    result = CliRunner().invoke(
-        cli, ["agent-plugins", "introspect", "--source", source, "--subpath", "c#-tools/c"]
-    )
+    args = ["agent-plugins", "introspect", "--source", source]
+    if subpath:
+        args.extend(["--subpath", subpath])
+    result = CliRunner().invoke(cli, args)
     assert result.exit_code == 1
     assert result.stdout == ""
     assert "artifact path" in result.stderr
+
+
+def test_run_download_preserves_leading_space_in_directory_name(plugin_source):
+    with mlflow.start_run() as run:
+        mlflow.log_artifacts(
+            str(plugin_source / "packages/plugin"), artifact_path="packages/ plugin"
+        )
+
+    preview = introspect_agent_plugin(source=f"runs:/{run.info.run_id}", subpath="packages/ plugin")
+    assert preview.plugin_name == "review-tools"
 
 
 def test_model_subpath_matches_full_artifact_uri(plugin_source):
