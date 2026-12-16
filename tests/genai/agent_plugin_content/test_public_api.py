@@ -137,6 +137,52 @@ def test_env_file_notice_does_not_break_json_output(plugin_source, tmp_path):
     assert result.stderr == f"Loaded environment variables from: {env_file}\n"
 
 
+def _preview_sdk_and_cli(root):
+    preview = introspect_agent_plugin(source=str(root))
+    result = CliRunner().invoke(cli, ["agent-plugins", "introspect", "--source", str(root)])
+    assert result.exit_code == 0
+    assert json.loads(result.stdout) == json.loads(json.dumps(asdict(preview)))
+    return preview
+
+
+@pytest.mark.parametrize("schema_version", ["1.0.0", "1.1.0"])
+def test_standard_mcp_schema_must_match_manifest_schema(plugin_source, schema_version):
+    root = plugin_source / "packages/plugin"
+    manifest = {
+        "$schema": f"https://agent-plugins.org/schemas/{schema_version}/plugin.schema.json",
+        "name": "review-tools",
+        "version": "5.0.0",
+    }
+    (root / "plugin.json").write_text(json.dumps(manifest))
+
+    preview = _preview_sdk_and_cli(root)
+
+    assert preview.plugin_json == manifest
+    assert preview.skills == [IntrospectedSkill("review", "skills/review")]
+    warnings = [w for w in preview.warnings if w.category.startswith("invalid_mcp")]
+    if schema_version == "1.0.0":
+        assert sorted(preview.mcp_servers) == ["local", "review"]
+        assert [w.category for w in warnings] == ["invalid_mcp_entry"]
+    else:
+        assert preview.mcp_servers == {}
+        assert [(w.category, w.path) for w in warnings] == [("invalid_mcp_file", "mcp.json")]
+        assert "plugin.json" in warnings[0].message
+
+
+def test_standard_skills_file_keeps_valid_mcp_members(plugin_source):
+    root = plugin_source / "packages/plugin"
+    shutil.rmtree(root / "skills")
+    (root / "skills").write_text("Not a directory")
+
+    preview = _preview_sdk_and_cli(root)
+
+    assert preview.skills == []
+    assert sorted(preview.mcp_servers) == ["local", "review"]
+    assert [w.category for w in preview.warnings if w.path == "skills"] == [
+        "invalid_skills_location"
+    ]
+
+
 @pytest.mark.parametrize("mcp_contents", [None, "malformed", "valid"])
 def test_zero_skill_preview_succeeds(tmp_path, mcp_contents):
     if mcp_contents is not None:
@@ -150,11 +196,7 @@ def test_zero_skill_preview_succeeds(tmp_path, mcp_contents):
         )
         (tmp_path / "mcp.json").write_text(body)
 
-    preview = introspect_agent_plugin(source=str(tmp_path))
-    result = CliRunner().invoke(cli, ["agent-plugins", "introspect", "--source", str(tmp_path)])
-
-    assert result.exit_code == 0
-    assert json.loads(result.stdout) == json.loads(json.dumps(asdict(preview)))
+    preview = _preview_sdk_and_cli(tmp_path)
     assert preview.skills == []
     assert list(preview.mcp_servers) == (["tool"] if mcp_contents == "valid" else [])
     assert [warning.category for warning in preview.warnings] == (

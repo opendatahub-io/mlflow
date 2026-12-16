@@ -33,6 +33,39 @@ def write_skill(root, path, name=None):
     (directory / "SKILL.md").write_text(header + "Instructions.\n", encoding="utf-8")
 
 
+@pytest.mark.parametrize("path", ["skills/demo/skill.md", "Skills/demo/SKILL.md"])
+def test_standard_markers_require_exact_case(tmp_path, path):
+    write_manifest(tmp_path, {"$schema": PLUGIN_SCHEMA, "name": "plugin"})
+    target = tmp_path / path
+    target.parent.mkdir(parents=True)
+    target.write_text("---\nname: demo\n---\nInstructions.")
+    write_manifest(
+        tmp_path,
+        {"$schema": MCP_SCHEMA, "mcpServers": {"tool": {"type": "stdio", "command": "./tool"}}},
+        "MCP.json",
+    )
+
+    with load_plugin_content(str(tmp_path)) as content:
+        preview = inspect_plugin(content).preview
+
+    assert preview.detected_format == "agent-plugins"
+    assert preview.skills == []
+    assert preview.mcp_servers == {}
+
+
+@pytest.mark.parametrize(
+    "path", ["Plugin.json", ".Claude-plugin/plugin.json", ".claude-plugin/Plugin.json"]
+)
+def test_manifest_with_wrong_case_does_not_select_adapter(tmp_path, path):
+    write_manifest(tmp_path, {"$schema": PLUGIN_SCHEMA, "name": "plugin"}, path)
+
+    with load_plugin_content(str(tmp_path)) as content:
+        preview = inspect_plugin(content).preview
+
+    assert preview.detected_format == "generic"
+    assert preview.plugin_name is None
+
+
 def test_standard_precedence_fixed_locations_and_detached_metadata(tmp_path):
     manifest = {
         "$schema": PLUGIN_SCHEMA,

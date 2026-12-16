@@ -1,3 +1,4 @@
+import os
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -11,12 +12,28 @@ from mlflow.genai.skill_content.archive import (
     package_skill_tree,
 )
 from mlflow.genai.skill_content.digest import compute_tree_digest
-from mlflow.genai.skill_content.errors import invalid_content
+from mlflow.genai.skill_content.errors import content_unreadable, invalid_content
 from mlflow.genai.skill_content.fetchers import fetch_source
 from mlflow.genai.skill_content.paths import canonical_relative_path, resolve_contained
 from mlflow.genai.skill_content.skill_md import inspect_skill_dir
 from mlflow.genai.skill_content.sources import ResolvedSource, SourceInput
 from mlflow.protos.databricks_pb2 import ErrorCode
+
+
+def has_package_marker(root: Path, relative: str) -> bool:
+    """Check fixed names against directory entries even on case-insensitive filesystems."""
+    if not (root / relative).exists():
+        return False
+    directory = root
+    for name in Path(relative).parts:
+        try:
+            with os.scandir(directory) as entries:
+                if not any(entry.name == name for entry in entries):
+                    return False
+        except OSError as e:
+            raise content_unreadable(relative, e) from None
+        directory = directory / name
+    return True
 
 
 @dataclass(frozen=True)

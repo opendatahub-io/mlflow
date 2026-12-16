@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+from mlflow.genai.agent_plugin_content.inspection import has_package_marker
 from mlflow.genai.skill_content.errors import content_unreadable, invalid_content
 
 
@@ -22,7 +23,7 @@ def _reject_json_constant(value):
 def read_json_object(root: Path, relative: str) -> dict[str, Any] | None:
     """Read a fixed location in an acquired tree without disclosing values in errors."""
     path = root / relative
-    if not path.exists():
+    if not has_package_marker(root, relative):
         return None
     if not path.is_file():
         raise invalid_content(f"{relative} must be a regular file.")

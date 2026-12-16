@@ -11,11 +11,12 @@ from mlflow.utils.validation import (
     _validate_agent_plugin_mcp_servers,
 )
 
-MCP_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"
+_MCP_SCHEMA_VERSION = "1.0.0"
+MCP_SCHEMA = f"https://agent-plugins.org/schemas/{_MCP_SCHEMA_VERSION}/mcp.schema.json"
 
 
 def discover_mcp_servers(
-    root: Path,
+    root: Path, *, plugin_schema_version: str | None = None
 ) -> tuple[dict[str, MCPAccessEndpoint], list[PluginImportWarning]]:
     """Inspect only standard root mcp.json using locally supported validation rules.
 
@@ -32,6 +33,10 @@ def discover_mcp_servers(
         if document["$schema"] != MCP_SCHEMA:
             raise invalid_content(
                 f"mcp.json must declare the locally supported schema {MCP_SCHEMA!r}."
+            )
+        if plugin_schema_version is not None and plugin_schema_version != _MCP_SCHEMA_VERSION:
+            raise invalid_content(
+                "The mcp.json schema version must match the plugin.json schema version."
             )
         if not isinstance(document["mcpServers"], dict):
             raise invalid_content("mcp.json.mcpServers must be an object.")

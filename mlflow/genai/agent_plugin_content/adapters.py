@@ -6,12 +6,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from mlflow.entities.plugin_introspection import IntrospectedSkill, PluginIntrospectionResult
+from mlflow.entities.plugin_introspection import (
+    IntrospectedSkill,
+    PluginImportWarning,
+    PluginIntrospectionResult,
+)
 from mlflow.exceptions import MlflowException
 from mlflow.genai.agent_plugin_content.inspection import (
     InspectedPluginSkill,
     PluginContent,
     SkillCandidate,
+    has_package_marker,
 )
 from mlflow.genai.agent_plugin_content.json_utils import read_json_object
 from mlflow.genai.agent_plugin_content.mcp import discover_mcp_servers
@@ -51,7 +56,7 @@ def _candidate(
     root: Path, directory: Path, *, legacy: bool, plugin_name: str | None
 ) -> SkillCandidate | None:
     manifest = directory / SKILL_MANIFEST_FILE
-    if not manifest.exists():
+    if not has_package_marker(directory, SKILL_MANIFEST_FILE):
         return None
     relative = directory.relative_to(root).as_posix()
     if not manifest.is_file():
@@ -130,9 +135,10 @@ def _resolve_claude_skill_path(root: Path, relative: str) -> Path:
 
 def _claude_skills(root: Path, manifest: dict[str, Any]) -> list[SkillCandidate]:
     name = manifest["name"]
-    default = root / "skills"
-    candidates = _child_skills(root, default, legacy=True, plugin_name=name)
-    if not default.exists() and "skills" not in manifest:
+    candidates = []
+    if has_package_marker(root, "skills"):
+        candidates = _child_skills(root, root / "skills", legacy=True, plugin_name=name)
+    elif "skills" not in manifest:
         if candidate := _candidate(root, root, legacy=True, plugin_name=name):
             candidates.append(candidate)
     for relative in _claude_skill_paths(manifest):
@@ -186,7 +192,18 @@ def inspect_plugin(content: PluginContent, *, plugin_name: str | None = None) ->
     if schema_version is not None:
         detected_format = "agent-plugins"
         manifest, warnings = validate_plugin_manifest(standard)
-        candidates = _child_skills(root, root / "skills", legacy=False)
+        candidates = []
+        if has_package_marker(root, "skills"):
+            if (root / "skills").is_dir():
+                candidates = _child_skills(root, root / "skills", legacy=False)
+            else:
+                warnings.append(
+                    PluginImportWarning(
+                        "invalid_skills_location",
+                        "skills",
+                        "Expected 'skills' to be a directory. Skipping Skill discovery.",
+                    )
+                )
     elif (claude := read_json_object(root, _CLAUDE_MANIFEST)) is not None:
         detected_format = "claude-code"
         metadata = {key: claude[key] for key in _SHARED_METADATA_FIELDS if key in claude}
@@ -210,7 +227,7 @@ def inspect_plugin(content: PluginContent, *, plugin_name: str | None = None) ->
         candidates = _generic_skills(root, manifest.get("name"))
 
     skills = content.inspect_skills(candidates)
-    mcp_servers, mcp_warnings = discover_mcp_servers(root)
+    mcp_servers, mcp_warnings = discover_mcp_servers(root, plugin_schema_version=schema_version)
     other_content, content_warnings = discover_other_content(
         root,
         skill_paths=[skill.path for skill in skills],
