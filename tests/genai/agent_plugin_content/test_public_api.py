@@ -169,14 +169,26 @@ def test_standard_mcp_schema_must_match_manifest_schema(plugin_source, schema_ve
         assert "plugin.json" in warnings[0].message
 
 
-def test_standard_skills_file_keeps_valid_mcp_members(plugin_source):
+@pytest.mark.parametrize("detected_format", ["agent-plugins", "claude-code"])
+def test_skills_file_keeps_other_components(plugin_source, detected_format):
     root = plugin_source / "packages/plugin"
-    shutil.rmtree(root / "skills")
+    if detected_format == "claude-code":
+        (root / "plugin.json").unlink()
+        (root / ".claude-plugin").mkdir()
+        (root / ".claude-plugin/plugin.json").write_text(
+            json.dumps({"name": "review-tools", "skills": ["./extra"]})
+        )
+        (root / "skills").rename(root / "extra")
+        expected_skills = [IntrospectedSkill("review", "extra/review")]
+    else:
+        shutil.rmtree(root / "skills")
+        expected_skills = []
     (root / "skills").write_text("Not a directory")
 
     preview = _preview_sdk_and_cli(root)
 
-    assert preview.skills == []
+    assert preview.detected_format == detected_format
+    assert preview.skills == expected_skills
     assert sorted(preview.mcp_servers) == ["local", "review"]
     assert [w.category for w in preview.warnings if w.path == "skills"] == [
         "invalid_skills_location"

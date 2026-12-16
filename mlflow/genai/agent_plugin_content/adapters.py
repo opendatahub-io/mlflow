@@ -133,15 +133,28 @@ def _resolve_claude_skill_path(root: Path, relative: str) -> Path:
     return directory
 
 
-def _claude_skills(root: Path, manifest: dict[str, Any]) -> list[SkillCandidate]:
-    name = manifest["name"]
+def _plugin_skills(
+    root: Path, warnings: list[PluginImportWarning], *, claude: dict[str, Any] | None = None
+) -> list[SkillCandidate]:
+    name = claude["name"] if claude is not None else None
     candidates = []
     if has_package_marker(root, "skills"):
-        candidates = _child_skills(root, root / "skills", legacy=True, plugin_name=name)
-    elif "skills" not in manifest:
+        if (root / "skills").is_dir():
+            candidates = _child_skills(root, root / "skills", legacy=claude is not None)
+        else:
+            warnings.append(
+                PluginImportWarning(
+                    "invalid_skills_location",
+                    "skills",
+                    "Expected 'skills' to be a directory. Skipping the default Skill directory.",
+                )
+            )
+    elif claude is not None and "skills" not in claude:
         if candidate := _candidate(root, root, legacy=True, plugin_name=name):
             candidates.append(candidate)
-    for relative in _claude_skill_paths(manifest):
+    if claude is None:
+        return candidates
+    for relative in _claude_skill_paths(claude):
         directory = _resolve_claude_skill_path(root, relative)
         if candidate := _candidate(root, directory, legacy=True, plugin_name=name):
             candidates.append(candidate)
@@ -192,18 +205,7 @@ def inspect_plugin(content: PluginContent, *, plugin_name: str | None = None) ->
     if schema_version is not None:
         detected_format = "agent-plugins"
         manifest, warnings = validate_plugin_manifest(standard)
-        candidates = []
-        if has_package_marker(root, "skills"):
-            if (root / "skills").is_dir():
-                candidates = _child_skills(root, root / "skills", legacy=False)
-            else:
-                warnings.append(
-                    PluginImportWarning(
-                        "invalid_skills_location",
-                        "skills",
-                        "Expected 'skills' to be a directory. Skipping Skill discovery.",
-                    )
-                )
+        candidates = _plugin_skills(root, warnings)
     elif (claude := read_json_object(root, _CLAUDE_MANIFEST)) is not None:
         detected_format = "claude-code"
         metadata = {key: claude[key] for key in _SHARED_METADATA_FIELDS if key in claude}
@@ -216,7 +218,7 @@ def inspect_plugin(content: PluginContent, *, plugin_name: str | None = None) ->
                 f"Cannot adapt {_CLAUDE_MANIFEST}: {e.message}",
                 error_code=ErrorCode.Value(e.error_code),
             ) from None
-        candidates = _claude_skills(root, claude)
+        candidates = _plugin_skills(root, warnings, claude=claude)
     else:
         detected_format = "generic"
         metadata = standard if standard is not None and "$schema" not in standard else {}
