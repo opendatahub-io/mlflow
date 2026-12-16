@@ -67,7 +67,8 @@ def register_agent_plugin(
     status: str = "active",
     status_reason: str | None = None,
 ) -> AgentPluginVersion:
-    """Register an immutable Agent Plugin version, creating the parent if needed.
+    """
+    Register an immutable Agent Plugin version, creating the parent if needed.
 
     Supply a manifest, or a name and semantic version to assemble a plugin. Skill URIs
     are resolved to concrete versions at registration. Existing MCP endpoints are
@@ -121,7 +122,8 @@ def search_agent_plugins(
     order_by: list[str] | None = None,
     page_token: str | None = None,
 ) -> PagedList[AgentPlugin]:
-    """Search Agent Plugins in the current workspace.
+    """
+    Search Agent Plugins in the current workspace.
 
     Use a filter such as ``mcp_member_name = 'search'``. Pass the returned page's
     ``token`` with the same filter and ordering to retrieve subsequent pages.
