@@ -50,8 +50,8 @@ class PipelineContractTest(unittest.TestCase):
     def test_fixed_build_revision_fails(self) -> None:
         text = self.read_pipeline_fixture("opendatahub")
         text, replacements = re.subn(
-            r"(?m)^  - name: revision\n    value: '\{\{revision\}\}'$",
-            "  - name: revision\n    value: master",
+            r"(?m)^\s*-\s+name: revision\n\s+value:\s*[\"']?\{\{revision\}\}[\"']?$",
+            '    - name: revision\n      value: "master"',
             text,
         )
         self.assertEqual(replacements, 1)
@@ -65,8 +65,8 @@ class PipelineContractTest(unittest.TestCase):
     def test_wrong_build_source_url_fails(self) -> None:
         text = self.read_pipeline_fixture("opendatahub")
         text, replacements = re.subn(
-            r"(?m)^  - name: git-url\n    value: '\{\{source_url\}\}'$",
-            "  - name: git-url\n    value: 'https://github.com/example/fork.git'",
+            r"(?m)^\s*-\s+name: git-url\n\s+value:\s*[\"']?\{\{source_url\}\}[\"']?$",
+            '    - name: git-url\n      value: "https://github.com/example/fork.git"',
             text,
         )
         self.assertEqual(replacements, 1)
