@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import sys
@@ -12,30 +13,42 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from _test_support import make_temp_dir
-from konflux_contract import ContractChecker, image_reference_parts
+from konflux_contract import DEFAULT_TARGET, ContractChecker, image_reference_parts
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 PIPELINE_PATH = Path(".tekton/mlflow-pull-request.yaml")
+PIPELINE_FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
 class PipelineContractTest(unittest.TestCase):
-    def make_pipeline_fixture(self, pipeline_text: str | None = None) -> Path:
+    def make_pipeline_fixture(self, pipeline_text: str) -> Path:
         root = make_temp_dir(self)
         (root / ".tekton").mkdir()
         (root / "mlflow/server/js").mkdir(parents=True)
         shutil.copytree(REPOSITORY_ROOT / "requirements", root / "requirements")
         shutil.copy2(REPOSITORY_ROOT / "Dockerfile.konflux", root / "Dockerfile.konflux")
-        text = pipeline_text or (REPOSITORY_ROOT / PIPELINE_PATH).read_text(encoding="utf-8")
-        (root / PIPELINE_PATH).write_text(text, encoding="utf-8")
+        (root / PIPELINE_PATH).write_text(pipeline_text, encoding="utf-8")
         return root
 
+    def read_pipeline_fixture(self, target: str) -> str:
+        return (PIPELINE_FIXTURES / f"{target}-pull-request.yaml").read_text(encoding="utf-8")
+
+    def test_live_pipeline_contract_matches_selected_target(self) -> None:
+        target = os.environ.get("KONFLUX_TARGET", DEFAULT_TARGET)
+        text = (REPOSITORY_ROOT / PIPELINE_PATH).read_text(encoding="utf-8")
+
+        checker = ContractChecker(self.make_pipeline_fixture(text), target)
+        checker.check_pipeline()
+        self.assertEqual(checker.failures, [])
+
     def test_opendatahub_pipeline_contract_passes(self) -> None:
-        checker = ContractChecker(self.make_pipeline_fixture(), "opendatahub")
+        text = self.read_pipeline_fixture("opendatahub")
+        checker = ContractChecker(self.make_pipeline_fixture(text), "opendatahub")
         checker.check_pipeline()
         self.assertEqual(checker.failures, [])
 
     def test_fixed_build_revision_fails(self) -> None:
-        text = (REPOSITORY_ROOT / PIPELINE_PATH).read_text(encoding="utf-8")
+        text = self.read_pipeline_fixture("opendatahub")
         text, replacements = re.subn(
             r"(?m)^  - name: revision\n    value: '\{\{revision\}\}'$",
             "  - name: revision\n    value: master",
@@ -50,7 +63,7 @@ class PipelineContractTest(unittest.TestCase):
         )
 
     def test_wrong_build_source_url_fails(self) -> None:
-        text = (REPOSITORY_ROOT / PIPELINE_PATH).read_text(encoding="utf-8")
+        text = self.read_pipeline_fixture("opendatahub")
         text, replacements = re.subn(
             r"(?m)^  - name: git-url\n    value: '\{\{source_url\}\}'$",
             "  - name: git-url\n    value: 'https://github.com/example/fork.git'",
@@ -65,7 +78,7 @@ class PipelineContractTest(unittest.TestCase):
         )
 
     def test_namespace_annotation_cannot_mask_metadata_namespace(self) -> None:
-        text = (REPOSITORY_ROOT / PIPELINE_PATH).read_text(encoding="utf-8")
+        text = self.read_pipeline_fixture("opendatahub")
         text = text.replace(
             "  annotations:\n", "  annotations:\n    namespace: open-data-hub-tenant\n", 1
         )
@@ -86,29 +99,7 @@ class PipelineContractTest(unittest.TestCase):
         )
 
     def test_red_hat_data_services_profile_accepts_its_pipeline_values(self) -> None:
-        text = (REPOSITORY_ROOT / PIPELINE_PATH).read_text(encoding="utf-8")
-        replacements = {
-            "quay.io/opendatahub/mlflow:odh-pr": (
-                "quay.io/rhoai/pull-request-pipelines:mlflow-{{revision}}"
-            ),
-            "namespace: open-data-hub-tenant": "namespace: rhoai-tenant",
-            "https://github.com/opendatahub-io/odh-konflux-central.git": (
-                "https://github.com/red-hat-data-services/konflux-central.git"
-            ),
-            "pipeline/multi-arch-container-build.yaml": (
-                "pipelines/multi-arch-container-build.yaml"
-            ),
-            "    - name: revision\n      value: main": (
-                "    - name: revision\n      value: '{{ target_branch }}'"
-            ),
-            "    - 'odh-pr-{{revision}}'": (
-                "    - 'pr-{{pull_request_number}}-into-{{target_branch}}'"
-            ),
-        }
-        for old, new in replacements.items():
-            self.assertIn(old, text)
-            text = text.replace(old, new)
-
+        text = self.read_pipeline_fixture("red-hat-data-services")
         checker = ContractChecker(self.make_pipeline_fixture(text), "red-hat-data-services")
         checker.check_pipeline()
         self.assertEqual(checker.failures, [])
