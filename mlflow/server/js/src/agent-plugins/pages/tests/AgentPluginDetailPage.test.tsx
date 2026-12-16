@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DesignSystemProvider } from '@databricks/design-system';
 import { rest } from 'msw';
@@ -151,8 +151,7 @@ const getVersionLabels = () =>
     return label ? [label.textContent] : [];
   });
 
-const getSelectedVersionDetails = () =>
-  within(screen.getByRole('heading', { name: /^Viewing version / }).parentElement as HTMLElement);
+const getSelectedVersionDetails = () => within(screen.getByRole('region', { name: /^Viewing version / }));
 
 describe('AgentPluginDetailPage', () => {
   const server = setupServer(
@@ -182,6 +181,7 @@ describe('AgentPluginDetailPage', () => {
           <QueryClientProvider client={queryClient}>
             <TestRouter
               routes={[
+                testRoute(<h1>Agent Plugins catalog</h1>, '/agent-plugins'),
                 testRoute(<AgentPluginDetailPage />, '/agent-plugins/:organization/:agentPluginName'),
                 testRoute(<AgentPluginDetailPage />, '/agent-plugins/:agentPluginKey'),
               ]}
@@ -200,6 +200,104 @@ describe('AgentPluginDetailPage', () => {
     expect(screen.getByText('Investigate incidents and prepare remediation reports.')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Agent Plugins' })).toHaveAttribute('href', '/agent-plugins');
     expect(screen.queryByRole('heading', { name: 'pr-workflow' })).not.toBeInTheDocument();
+  });
+
+  describe('delete actions', () => {
+    beforeEach(() => {
+      server.use(
+        rest.get(getAjaxUrl(versionsEndpoint), (_req, res, ctx) =>
+          res(
+            ctx.json({
+              agent_plugin_versions: [{ ...latestVersion, skills: [], mcp_servers: {} }, beta10Version],
+              next_page_token: null,
+            }),
+          ),
+        ),
+      );
+    });
+
+    it('deletes plugin only when plugin deletion is confirmed', async () => {
+      const deletePluginRequest = jest.fn();
+      server.use(
+        rest.delete(getAjaxUrl(pluginEndpoint), (_req, res, ctx) => {
+          deletePluginRequest();
+          return res(ctx.json({}));
+        }),
+      );
+      const user = userEvent.setup();
+      renderPage();
+
+      const openDelete = async () => {
+        await user.click(await screen.findByRole('button', { name: 'More actions' }));
+        await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+        return within(await screen.findByRole('dialog', { name: 'Delete agent plugin' }));
+      };
+
+      const dialog = await openDelete();
+      await user.click(dialog.getByRole('button', { name: 'Cancel' }));
+      expect(screen.queryByRole('dialog', { name: 'Delete agent plugin' })).not.toBeInTheDocument();
+      expect(deletePluginRequest).not.toHaveBeenCalled();
+
+      await user.click((await openDelete()).getByRole('button', { name: 'Delete' }));
+      expect(await screen.findByRole('heading', { name: 'Agent Plugins catalog' })).toBeInTheDocument();
+      expect(deletePluginRequest).toHaveBeenCalledTimes(1);
+    });
+
+    it('deletes plugin version with the selected version only when confirmed', async () => {
+      const version = beta10Version.version;
+      const deleteVersionRequest = jest.fn();
+      server.use(
+        rest.delete(getAjaxUrl(`${versionsEndpoint}/${encodeURIComponent(version)}`), (_req, res, ctx) => {
+          deleteVersionRequest();
+          return res(ctx.json({}));
+        }),
+      );
+      const user = userEvent.setup();
+      renderPage(`${detailRoute}?${new URLSearchParams({ version })}`);
+
+      const openDelete = async () => {
+        await user.click(await screen.findByRole('button', { name: 'Delete version' }));
+        return within(await screen.findByRole('dialog', { name: 'Delete version' }));
+      };
+
+      const dialog = await openDelete();
+      await user.click(dialog.getByRole('button', { name: 'Cancel' }));
+      expect(screen.queryByRole('dialog', { name: 'Delete version' })).not.toBeInTheDocument();
+      expect(deleteVersionRequest).not.toHaveBeenCalled();
+
+      await user.click((await openDelete()).getByRole('button', { name: 'Delete' }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Delete version' })).not.toBeInTheDocument());
+      expect(deleteVersionRequest).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('copies CLI and Python pull snippets pinned to the selected version', async () => {
+    const user = userEvent.setup();
+    renderPage(`${detailRoute}?version=${legacyVersion.version}`);
+
+    await user.click(await screen.findByText(`Version ${beta10Version.version}`));
+    await screen.findByRole('heading', { name: `Viewing version ${beta10Version.version}` });
+    await user.click(screen.getByRole('button', { name: 'Use' }));
+
+    const dialog = within(await screen.findByRole('dialog', { name: 'Use @platform/incident-response' }));
+    const reference = 'agent-plugins:/@platform/incident-response/10.2.0-beta.10+build.7';
+    expect(dialog.getByText(`Pinned version: ${beta10Version.version}`)).toBeInTheDocument();
+    expect(dialog.getByText('Draft')).toBeInTheDocument();
+    expect(dialog.getByRole('radio', { name: 'CLI' })).toBeChecked();
+    await user.click(dialog.getByRole('button', { name: 'Copy pull snippet' }));
+    expect(await navigator.clipboard.readText()).toBe(
+      `mlflow agent-plugins pull '${reference}' \\\n    --destination ./plugins`,
+    );
+
+    await user.click(dialog.getByRole('radio', { name: 'Python' }));
+    expect(dialog.getByRole('radio', { name: 'Python' })).toBeChecked();
+    await user.click(dialog.getByRole('button', { name: 'Copy pull snippet' }));
+    expect(await navigator.clipboard.readText()).toBe(
+      `import mlflow.genai\n\nmlflow.genai.pull(\n    "${reference}",\n    destination="./plugins",\n)`,
+    );
+
+    await user.click(dialog.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog', { name: 'Use @platform/incident-response' })).not.toBeInTheDocument();
   });
 
   it.each([

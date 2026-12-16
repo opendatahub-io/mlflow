@@ -1,9 +1,21 @@
-import type { ReactNode } from 'react';
-import { Spacer, Tabs, Tag, Typography, useDesignSystemTheme } from '@databricks/design-system';
+import { useState, type ReactNode } from 'react';
+import {
+  Button,
+  PlayIcon,
+  Spacer,
+  Tabs,
+  Tag,
+  Tooltip,
+  TrashIcon,
+  Typography,
+  useDesignSystemTheme,
+} from '@databricks/design-system';
+import { uniqueId } from 'lodash';
 import { FormattedMessage, useIntl } from 'react-intl';
 
 import { AgentPluginSourceType, type AgentPlugin, type AgentPluginVersion } from '../../types';
 import {
+  canDeleteAgentPluginVersion,
   formatAgentPluginSourceLabel,
   formatAgentPluginStatusLabel,
   formatAgentPluginUri,
@@ -130,15 +142,20 @@ export const AgentPluginVersionDetail = ({
   isLoading,
   isMissing,
   error,
+  onDelete,
+  onUse,
 }: {
   plugin: AgentPlugin;
   version?: AgentPluginVersion;
   isLoading?: boolean;
   isMissing?: boolean;
   error?: Error | null;
+  onDelete?: (version: AgentPluginVersion) => void;
+  onUse: (version: AgentPluginVersion) => void;
 }) => {
   const { theme } = useDesignSystemTheme();
   const intl = useIntl();
+  const [headingId] = useState(() => uniqueId('agent-plugin-version-heading-'));
 
   if (isLoading) {
     return (
@@ -194,6 +211,7 @@ export const AgentPluginVersionDetail = ({
   }
 
   const isAssembled = version.source_type === AgentPluginSourceType.Assembled;
+  const canDelete = canDeleteAgentPluginVersion(version.status);
   const aliases = [
     ...new Set([
       ...plugin.aliases.filter((alias) => alias.version === version.version).map((alias) => alias.alias),
@@ -207,14 +225,68 @@ export const AgentPluginVersionDetail = ({
   ];
 
   return (
-    <div css={{ flex: 1, paddingBlock: theme.spacing.md, paddingLeft: theme.spacing.md, overflow: 'auto' }}>
-      <Typography.Title level={3} withoutMargins>
-        <FormattedMessage
-          defaultMessage="Viewing version {version}"
-          description="Agent Plugin version detail heading"
-          values={{ version: version.version }}
-        />
-      </Typography.Title>
+    <section
+      aria-labelledby={headingId}
+      css={{ flex: 1, paddingBlock: theme.spacing.md, paddingLeft: theme.spacing.md, overflow: 'auto' }}
+    >
+      <div
+        css={{
+          ...flexRowWrapStyles(theme),
+          justifyContent: 'space-between',
+          paddingRight: theme.spacing.md,
+        }}
+      >
+        <Typography.Title id={headingId} level={3} withoutMargins>
+          <FormattedMessage
+            defaultMessage="Viewing version {version}"
+            description="Agent Plugin version detail heading"
+            values={{ version: version.version }}
+          />
+        </Typography.Title>
+        <div css={flexRowWrapStyles(theme)}>
+          {onDelete && (
+            <Tooltip
+              componentId="mlflow.agent_plugin_registry.detail.version.delete_tooltip"
+              content={
+                canDelete ? (
+                  <FormattedMessage
+                    defaultMessage="Removes this version from the registry and removes aliases pointing to it."
+                    description="Tooltip for deleting a draft or deprecated agent plugin version"
+                  />
+                ) : (
+                  <FormattedMessage
+                    defaultMessage="Unpublish or deprecate this version before deleting it."
+                    description="Tooltip when an active agent plugin version cannot be deleted"
+                  />
+                )
+              }
+            >
+              <span>
+                <Button
+                  componentId="mlflow.agent_plugin_registry.detail.version.delete"
+                  icon={<TrashIcon />}
+                  type="primary"
+                  danger={canDelete}
+                  disabled={!canDelete}
+                  onClick={() => onDelete(version)}
+                >
+                  <FormattedMessage
+                    defaultMessage="Delete version"
+                    description="Button that soft-deletes the selected agent plugin version"
+                  />
+                </Button>
+              </span>
+            </Tooltip>
+          )}
+          <Button
+            componentId="mlflow.agent_plugin_registry.detail.version.use"
+            icon={<PlayIcon />}
+            onClick={() => onUse(version)}
+          >
+            <FormattedMessage defaultMessage="Use" description="Button to use the selected agent plugin version" />
+          </Button>
+        </div>
+      </div>
 
       <Spacer shrinks={false} />
       <div
@@ -355,6 +427,6 @@ export const AgentPluginVersionDetail = ({
           <AgentPluginVersionDetailJSON manifest={version.plugin_json} />
         </Tabs.Content>
       </Tabs.Root>
-    </div>
+    </section>
   );
 };

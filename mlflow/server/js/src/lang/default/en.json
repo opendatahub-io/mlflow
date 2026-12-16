@@ -811,6 +811,10 @@
     "defaultMessage": "Hour",
     "description": "Time unit: hour"
   },
+  "0f6Wnm": {
+    "defaultMessage": "Delete version",
+    "description": "Button that soft-deletes the selected agent plugin version"
+  },
   "0gGMZm": {
     "defaultMessage": "Name",
     "description": "Default text for name placeholder in editable tags table form in MLflow"
@@ -2175,6 +2179,10 @@
     "defaultMessage": "Overall assessment added by LLM-as-a-judge",
     "description": "Evaluation review > assessments > tooltip > overall assessment added by LLM-as-a-judge"
   },
+  "4uqsLQ": {
+    "defaultMessage": "Pinned version: {version}",
+    "description": "Pinned version shown in the agent plugin use modal"
+  },
   "4vR0yK": {
     "defaultMessage": "Newest first",
     "description": "Active descending sort direction for a date in evaluation comparison"
@@ -2771,6 +2779,10 @@
     "defaultMessage": "Run name",
     "description": "Traces table run-name column name"
   },
+  "6ljpnY": {
+    "defaultMessage": "Copy pull snippet",
+    "description": "Accessible label for copying an agent plugin pull example"
+  },
   "6nzd2s": {
     "defaultMessage": "Test",
     "description": "Test webhook button"
@@ -2902,6 +2914,10 @@
   "73ydH0": {
     "defaultMessage": "Off",
     "description": "Runs charts > line chart > ignore outliers > off setting label"
+  },
+  "744bsV": {
+    "defaultMessage": "Delete",
+    "description": "Confirm button for deleting an agent plugin"
   },
   "74RJne": {
     "defaultMessage": "average",
@@ -3234,6 +3250,10 @@
   "8/M7+2": {
     "defaultMessage": "Provide one or more function definitions for the model to call.",
     "description": "Help text shown under the Add tools button in the playground settings drawer before any tools are added"
+  },
+  "8/jZph": {
+    "defaultMessage": "Requires an MLflow build with agent plugin pull support.",
+    "description": "Prerequisite for running the agent plugin pull examples"
   },
   "801Xh4": {
     "defaultMessage": "Save tags",
@@ -5619,6 +5639,10 @@
     "defaultMessage": "When enabled, all requests to this endpoint will be logged as traces. This allows you to monitor usage, debug issues, and analyze performance.",
     "description": "Tooltip explaining what usage tracking does"
   },
+  "FZLQbK": {
+    "defaultMessage": "Use",
+    "description": "Button to use the selected agent plugin version"
+  },
   "FZPIHc": {
     "defaultMessage": "Minute",
     "description": "Experiment issues tab > Schedule modal label for the minute a run starts at"
@@ -7406,6 +7430,10 @@
   "KoiZrr": {
     "defaultMessage": "This queue has no questions attached.",
     "description": "Add to review queue: custom queue disabled reason"
+  },
+  "Komvu0": {
+    "defaultMessage": "Cancel",
+    "description": "Cancel button for deleting an agent plugin"
   },
   "KpFPCX": {
     "defaultMessage": "Settings",
@@ -9275,6 +9303,10 @@
     "defaultMessage": "Measure and compare LLM quality with built-in and custom scorers.",
     "description": "Feature card summary for evaluation"
   },
+  "QN+YqV": {
+    "defaultMessage": "Delete version",
+    "description": "Title for confirming deletion of an agent plugin version"
+  },
   "QPC4hV": {
     "defaultMessage": "Use other parameters or disable run grouping to continue.",
     "description": "Experiment page > compare runs > parallel coordinates chart > unsupported string values warning > description"
@@ -10759,6 +10791,10 @@
     "defaultMessage": "Run judges",
     "description": "Button text for running multiple judges from the run evaluation modal"
   },
+  "V8OvEj": {
+    "defaultMessage": "Use {identity}",
+    "description": "Title for the agent plugin use modal"
+  },
   "V93Cjz": {
     "defaultMessage": "Agent Plugins",
     "description": "Breadcrumb link back to the Agent Plugin Registry catalog"
@@ -11414,6 +11450,10 @@
   "WwFre9": {
     "defaultMessage": "New queue",
     "description": "Add to review queue: create new queue link"
+  },
+  "Wwj22l": {
+    "defaultMessage": "Removes this version from the registry and removes aliases pointing to it.",
+    "description": "Tooltip for deleting a draft or deprecated agent plugin version"
   },
   "Wxj510": {
     "defaultMessage": "No data",
@@ -12139,6 +12179,10 @@
     "defaultMessage": "Operator",
     "description": "Usage overview > filter row > operator dropdown aria label"
   },
+  "ZDHTJ9": {
+    "defaultMessage": "Cancel",
+    "description": "Cancel button for deleting an agent plugin version"
+  },
   "ZGhYvh": {
     "defaultMessage": "No traces in this queue yet",
     "description": "Review queue: empty queue title"
@@ -12302,6 +12346,10 @@
   "ZjnP+I": {
     "defaultMessage": "Delete",
     "description": "Bulk action that deletes the selected traces"
+  },
+  "ZkYP7O": {
+    "defaultMessage": "Python",
+    "description": "Python format of the agent plugin pull instructions"
   },
   "ZlokCq": {
     "defaultMessage": "Cancel",
@@ -12655,6 +12703,10 @@
     "defaultMessage": "Manage prompt updates and collaborate across teams.",
     "description": "Home page quick action description for registering prompts"
   },
+  "aqqpgn": {
+    "defaultMessage": "More actions",
+    "description": "Aria label for agent plugin detail actions menu"
+  },
   "arFT1W": {
     "defaultMessage": "Tags",
     "description": "Title for the tags section on the run details page"
@@ -12943,6 +12995,10 @@
     "defaultMessage": "No data for this assessment in the last 30 days",
     "description": "Monitor trend chart empty state"
   },
+  "bm7Ig1": {
+    "defaultMessage": "Edit",
+    "description": "Agent Plugin detail action that edits description and icons"
+  },
   "bmBV9A": {
     "defaultMessage": "Average Value",
     "description": "Column header for average value"
@@ -13075,6 +13131,10 @@
     "defaultMessage": "Z axis",
     "description": "Label for Z axis in Contour chart configurator in compare runs chart config modal"
   },
+  "cBBLvh": {
+    "defaultMessage": "Delete agent plugin",
+    "description": "Title for confirming deletion of an agent plugin"
+  },
   "cBDYla": {
     "defaultMessage": "Actions",
     "description": "Column title for actions column in editable form table in MLflow"
@@ -13158,6 +13218,10 @@
   "cMilP8": {
     "defaultMessage": "Reopen",
     "description": "Experiment issue reopen action"
+  },
+  "cNSeiQ": {
+    "defaultMessage": "Delete version {version} of {name}? The version will no longer resolve or appear in the registry, and aliases pointing to it will be removed. This action cannot be undone.",
+    "description": "Confirmation for soft-deleting an agent plugin version"
   },
   "cNkqxA": {
     "defaultMessage": "API key",
@@ -14939,10 +15003,6 @@
     "defaultMessage": "just now",
     "description": "Review queue table: date-added cell, less than a minute ago"
   },
-  "hRo3eL": {
-    "defaultMessage": "Edit",
-    "description": "Agnet Plugin detail action that edits description and icons"
-  },
   "hScFL8": {
     "defaultMessage": "User",
     "description": "Column selector label for the user column"
@@ -16051,6 +16111,10 @@
     "defaultMessage": "Add to evaluation datasets",
     "description": "Add traces to evaluation dataset action"
   },
+  "kOhV2t": {
+    "defaultMessage": "CLI",
+    "description": "CLI format of the agent plugin pull instructions"
+  },
   "kPXtWR": {
     "defaultMessage": "Add to evaluation datasets",
     "description": "Title of the add-to-evaluation-datasets modal"
@@ -16550,6 +16614,10 @@
   "m6v6p2": {
     "defaultMessage": "Go to previous page",
     "description": "Button on the traces end-of-results state that returns to the previous page"
+  },
+  "m7xK3G": {
+    "defaultMessage": "Unpublish or deprecate this version before deleting it.",
+    "description": "Tooltip when an active agent plugin version cannot be deleted"
   },
   "m8ztHR": {
     "defaultMessage": "Edited {timeSince} by {source}.",
@@ -18783,6 +18851,10 @@
     "defaultMessage": "({count})",
     "description": "Count shown beside the available chat tools section title"
   },
+  "ssg8Tc": {
+    "defaultMessage": "Are you sure you want to delete {name} and all of its versions? This action cannot be undone.",
+    "description": "Confirmation for deleting an agent plugin and its versions"
+  },
   "sulPqT": {
     "defaultMessage": "Start Demo",
     "description": "Demo banner launch button"
@@ -19626,6 +19698,10 @@
   "vgfy8y": {
     "defaultMessage": "Add assessment",
     "description": "Evaluation review > assessments > add assessment button label"
+  },
+  "vgv9PA": {
+    "defaultMessage": "Delete",
+    "description": "Confirm button for deleting an agent plugin version"
   },
   "vhChCU": {
     "defaultMessage": "Fix the tool parameters schema",

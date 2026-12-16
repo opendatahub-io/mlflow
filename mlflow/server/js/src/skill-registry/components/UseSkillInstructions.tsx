@@ -18,7 +18,7 @@ import type { Skill } from '../types';
 import { formatSkillUri, SKILL_INSTALL_TARGETS, type SkillInstallTargetId } from '../utils';
 import { useTrackingSnippetConnection } from '../../common/utils/trackingSnippetConnection';
 import { formatSkillPullCli, formatSkillPullPython } from '../snippets';
-import { CopyableSnippet, type SnippetFormat } from './CopyableSnippet';
+import { CopyableSnippet, type SnippetFormat } from '../../common/components/registry/CopyableSnippet';
 
 const INSTALL_TARGET_ICONS = {
   'claude-code': ClaudeCodeLogo,

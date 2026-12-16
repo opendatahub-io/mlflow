@@ -17,7 +17,7 @@ import {
   type SkillImportSnippetOptions,
   type SkillRegisterSnippetOptions,
 } from '../snippets';
-import { CopyableSnippet, type SnippetFormat } from './CopyableSnippet';
+import { CopyableSnippet, type SnippetFormat } from '../../common/components/registry/CopyableSnippet';
 
 export const RepositoryImportHint = ({ code, format }: { code: string; format: SnippetFormat }) => {
   const { theme } = useDesignSystemTheme();

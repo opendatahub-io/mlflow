@@ -12,15 +12,17 @@ import {
   OverflowIcon,
   Typography,
 } from '@databricks/design-system';
+import { useState } from 'react';
 import { withErrorBoundary } from '../../common/utils/withErrorBoundary';
 import { FormattedMessage, useIntl } from 'react-intl';
 import { ScrollablePageWrapper } from '../../common/components/ScrollablePageWrapper';
 import ErrorUtils from '../../common/utils/ErrorUtils';
 import Utils from '../../common/utils/Utils';
 import { AgentPluginRegistryEmptyState } from '../components/AgentPluginsEmptyState';
-import { Link, useParams } from '../../common/utils/RoutingUtils';
+import { Link, useNavigate, useParams } from '../../common/utils/RoutingUtils';
+import { useQueryClient } from '../../common/utils/reactQueryHooks';
 import AgentPluginRegistryRoutes from '../routes';
-import type { AgentPlugin } from '../types';
+import type { AgentPlugin, AgentPluginVersion } from '../types';
 import { RegistryStatusBadge } from '../../common/components/RegistryStatusBadge';
 import { AliasTag } from '../../common/components/AliasTag';
 import { flexColumnGapStyles, tagListStyles } from '../../common/styles/registry-styles';
@@ -28,6 +30,7 @@ import { AgentPluginIcon } from '../components/AgentPluginIcon';
 import { AgentPluginTags } from '../components/AgentPluginTags';
 import { AgentPluginStatus } from '../types';
 import {
+  AGENT_PLUGIN_QUERY_KEYS,
   isAgentPluginDimmed,
   formatAgentPluginIdentity,
   formatAgentPluginStatusLabel,
@@ -40,6 +43,10 @@ import { useAgentPluginQuery } from '../hooks/useAgentPluginQuery';
 import { useAgentPluginVersionSelection } from '../hooks/useAgentPluginVersionSelection';
 import { AgentPluginVersionList } from '../components/AgentPluginVersionList';
 import { AgentPluginVersionDetail } from '../components/versiondetail/AgentPluginVersionDetail';
+import AgentPluginDeleteModal from '../components/AgentPluginDeleteModal';
+import AgentPluginDeleteVersionModal from '../components/AgentPluginDeleteVersionModal';
+import AgentPluginUseModal from '../components/AgentPluginUseModal';
+import { useActiveWorkspace } from '../../workspaces/utils/WorkspaceUtils';
 
 const breadcrumbs = (
   <Breadcrumb>
@@ -103,39 +110,37 @@ const AgentPluginDetailHeader = ({
         }
         buttons={
           <>
-            {onDelete && (
-              <DropdownMenu.Root>
-                <DropdownMenu.Trigger asChild>
-                  <Button
-                    componentId="mlflow.agent_plugin_registry.detail.actions"
-                    icon={<OverflowIcon />}
-                    aria-label={intl.formatMessage({
-                      defaultMessage: 'More actions',
-                      description: 'Aria label for skill detail actions menu',
-                    })}
+            <DropdownMenu.Root>
+              <DropdownMenu.Trigger asChild>
+                <Button
+                  componentId="mlflow.agent_plugin_registry.detail.actions"
+                  icon={<OverflowIcon />}
+                  aria-label={intl.formatMessage({
+                    defaultMessage: 'More actions',
+                    description: 'Aria label for agent plugin detail actions menu',
+                  })}
+                />
+              </DropdownMenu.Trigger>
+              <DropdownMenu.Content>
+                <DropdownMenu.Item componentId="mlflow.agent_plugin_registry.detail.actions.edit" onClick={onEdit}>
+                  <FormattedMessage
+                    defaultMessage="Edit"
+                    description="Agent Plugin detail action that edits description and icons"
                   />
-                </DropdownMenu.Trigger>
-                <DropdownMenu.Content>
-                  <DropdownMenu.Item componentId="mlflow.agent_plugin_registry.detail.actions.edit" onClick={onEdit}>
+                </DropdownMenu.Item>
+                {onDelete && (
+                  <DropdownMenu.Item
+                    componentId="mlflow.agent_plugin_registry.detail.actions.delete"
+                    onClick={onDelete}
+                  >
                     <FormattedMessage
-                      defaultMessage="Edit"
-                      description="Agnet Plugin detail action that edits description and icons"
+                      defaultMessage="Delete"
+                      description="Agent Plugin detail action that deletes the agent plugin"
                     />
                   </DropdownMenu.Item>
-                  {onDelete && (
-                    <DropdownMenu.Item
-                      componentId="mlflow.agent_plugin_registry.detail.actions.delete"
-                      onClick={onDelete}
-                    >
-                      <FormattedMessage
-                        defaultMessage="Delete"
-                        description="Agent Plugin detail action that deletes the agent plugin"
-                      />
-                    </DropdownMenu.Item>
-                  )}
-                </DropdownMenu.Content>
-              </DropdownMenu.Root>
-            )}
+                )}
+              </DropdownMenu.Content>
+            </DropdownMenu.Root>
             <Button componentId="mlflow.agent_plugin_registry.create_version" type="primary" onClick={onCreateVersion}>
               <FormattedMessage
                 defaultMessage="Create agent plugin version"
@@ -220,6 +225,14 @@ const AgentPluginDetailHeader = ({
 
 const AgentPluginDetailPage = () => {
   const { theme } = useDesignSystemTheme();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const workspace = useActiveWorkspace();
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [versionToDelete, setVersionToDelete] = useState<AgentPluginVersion>();
+  const [versionToUse, setVersionToUse] = useState<AgentPluginVersion>();
+  // Set before backend is wired
+  const canDelete = true;
   const params = useParams<{ agentPluginKey?: string; organization?: string; agentPluginName?: string }>();
   const { name, organization } = parseAgentPluginRouteParams(params);
   const {
@@ -347,7 +360,7 @@ const AgentPluginDetailPage = () => {
         onCreateVersion={() => {}}
         onEditTags={() => {}}
         onEdit={() => {}}
-        onDelete={() => {}}
+        onDelete={canDelete ? () => setDeleteModalOpen(true) : undefined}
       />
       <Spacer shrinks={false} />
       <div css={{ flex: 1, display: 'flex', overflow: 'hidden' }}>
@@ -388,9 +401,50 @@ const AgentPluginDetailPage = () => {
             isLoading={isVersionDetailLoading}
             isMissing={selectedVersionMissing}
             error={selectedVersionError}
+            onDelete={canDelete ? setVersionToDelete : undefined}
+            onUse={setVersionToUse}
           />
         </div>
       </div>
+      {canDelete && deleteModalOpen && (
+        <AgentPluginDeleteModal
+          plugin={plugin}
+          onClose={() => setDeleteModalOpen(false)}
+          onDeleted={() => {
+            void queryClient.invalidateQueries([AGENT_PLUGIN_QUERY_KEYS.AGENT_PLUGINS_LIST]);
+            navigate(AgentPluginRegistryRoutes.catalogRoute, { replace: true });
+          }}
+        />
+      )}
+      {canDelete &&
+        versionToDelete &&
+        versionToDelete.name === name &&
+        versionToDelete.organization === organization && (
+          <AgentPluginDeleteVersionModal
+            target={versionToDelete}
+            onClose={() => setVersionToDelete(undefined)}
+            onDeleted={async () => {
+              await Promise.all([
+                refetch(),
+                versionsQuery.refetch(),
+                queryClient.invalidateQueries([
+                  AGENT_PLUGIN_QUERY_KEYS.AGENT_PLUGIN_VERSION,
+                  name,
+                  organization,
+                  versionToDelete.version,
+                  workspace,
+                ]),
+              ]);
+              void queryClient.invalidateQueries([AGENT_PLUGIN_QUERY_KEYS.AGENT_PLUGINS_LIST]);
+              // Clear the deleted URL pin after the parent has its new latest version.
+              setSelectedVersion(undefined);
+              setVersionToDelete(undefined);
+            }}
+          />
+        )}
+      {versionToUse && versionToUse.name === name && versionToUse.organization === organization && (
+        <AgentPluginUseModal target={versionToUse} onClose={() => setVersionToUse(undefined)} />
+      )}
     </ScrollablePageWrapper>
   );
 };

@@ -13,10 +13,14 @@ const useSelectedAgentPluginVersion = () => {
   const versionParam = searchParams.get(VERSION_QUERY_PARAM);
 
   const setSelectedVersion = useCallback(
-    (version: string) => {
+    (version: string | undefined) => {
       setSearchParams(
         (params) => {
-          params.set(VERSION_QUERY_PARAM, version);
+          if (version === undefined) {
+            params.delete(VERSION_QUERY_PARAM);
+          } else {
+            params.set(VERSION_QUERY_PARAM, version);
+          }
           return params;
         },
         { replace: true },

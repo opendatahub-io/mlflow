@@ -65,6 +65,9 @@ const AGENT_PLUGIN_STATUS_MESSAGES: Record<AgentPluginStatus, MessageDescriptor>
 export const formatAgentPluginStatusLabel = (intl: IntlShape, status: AgentPluginStatus): string =>
   intl.formatMessage(AGENT_PLUGIN_STATUS_MESSAGES[status]);
 
+export const canDeleteAgentPluginVersion = (status: AgentPluginStatus): boolean =>
+  status === AgentPluginStatus.DRAFT || status === AgentPluginStatus.DEPRECATED;
+
 const safeDecode = (value: string): string => {
   try {
     return decodeURIComponent(value);
