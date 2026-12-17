@@ -13,6 +13,7 @@ from fastapi import FastAPI
 from requests import Response
 from starlette.testclient import TestClient
 
+from mlflow.entities.mcp_access_endpoint import MCPAccessEndpoint
 from mlflow.entities.skill import Skill, SkillStatus
 from mlflow.entities.skill_source import (
     GitSource,
@@ -24,7 +25,13 @@ from mlflow.entities.skill_source import (
 from mlflow.entities.skill_version import SkillVersion
 from mlflow.environment_variables import MLFLOW_SKILL_CONTENT_MAX_DECOMPRESSED_SIZE
 from mlflow.exceptions import MlflowException
-from mlflow.genai import import_skills, register_skill, search_skills
+from mlflow.genai import (
+    import_skills,
+    register_agent_plugin,
+    register_skill,
+    search_agent_plugins,
+    search_skills,
+)
 from mlflow.genai.skill_content.archive import package_skill_tree
 from mlflow.genai.skill_content.digest import compute_tree_digest
 from mlflow.genai.skill_content.fetchers import FetchedContent
@@ -34,10 +41,12 @@ from mlflow.genai.skill_content.sources import resolve_source_type
 from mlflow.genai.skills import _filter_and_validate_skill_directories
 from mlflow.protos.databricks_pb2 import PERMISSION_DENIED
 from mlflow.server import ARTIFACTS_DESTINATION_ENV_VAR, SERVE_ARTIFACTS_ENV_VAR, handlers
+from mlflow.server.agent_plugin_api import agent_plugin_router
 from mlflow.server.fastapi_app import add_registry_exception_handlers
 from mlflow.server.skill_registry_api import skill_registry_router
 from mlflow.store.entities.paged_list import PagedList
 from mlflow.store.tracking import NOT_SET
+from mlflow.store.tracking.dbmodels.models import SqlAgentPluginVersion
 from mlflow.store.tracking.rest_store import RestStore
 from mlflow.store.tracking.skill_registry.abstract_mixin import SkillRegistryMixin
 from mlflow.store.tracking.skill_registry.rest_mixin import RestSkillRegistryMixin, _skill_path
@@ -514,6 +523,7 @@ def registry_client(store, tmp_path, db_uri):
     app = FastAPI()
     add_registry_exception_handlers(app)
     app.include_router(skill_registry_router, prefix="/api/3.0/mlflow/skills")
+    app.include_router(agent_plugin_router, prefix="/api/3.0/mlflow/agent-plugins")
     with (
         TestClient(app) as http_client,
         mock.patch("mlflow.server.handlers._get_tracking_store", return_value=db_store),
@@ -530,6 +540,26 @@ def registry_client(store, tmp_path, db_uri):
         ),
     ):
         yield MlflowClient(), db_store
+
+
+@pytest.mark.parametrize("organization", ["", "acme"])
+def test_agent_plugin_parent_metadata_round_trip(registry_client, organization):
+    client, db_store = registry_client
+    identity = {"name": "review.tools", "organization": organization}
+    icons = [{"src": "https://example.com/icon.png", "mimeType": "image/png"}]
+    created = client.create_agent_plugin(**identity, description="Review tools", icons=icons)
+    assert created == db_store.get_agent_plugin(**identity)
+    assert created.source_type is None
+    assert created.asset_counts == {"skills": 0, "mcp_servers": 0}
+    assert client.get_agent_plugin(**identity) == created
+
+    updated = client.update_agent_plugin(**identity, description="Updated tools")
+    assert updated.description == "Updated tools"
+    assert updated.icons == icons
+    cleared = client.update_agent_plugin(**identity, description=None, icons=None)
+    assert cleared.description is None
+    assert cleared.icons is None
+    assert cleared == client.get_agent_plugin(**identity)
 
 
 @pytest.mark.parametrize("organization", ["", "acme"])
@@ -2477,3 +2507,231 @@ def test_local_registration_validates_manifest_with_explicit_name(
         register_skill(source=str(skill_tree), name="custom-review")
     request.assert_not_called()
     assert db_store.search_skills() == []
+
+
+@pytest.mark.parametrize("organization", ["", "acme"])
+def test_agent_plugin_version_lifecycle_round_trip(registry_client, organization):
+    client, store = registry_client
+    identity = {"name": "review.tools", "organization": organization}
+    version = {"version": "1", **identity}
+    manifest = {
+        "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+        "name": identity["name"],
+        "version": "1",
+    }
+    created = register_agent_plugin(
+        plugin_json=manifest,
+        organization=organization,
+        status="draft",
+        status_reason="In evaluation",
+    )
+    assert manifest["version"] == "1"
+    assert created.version == "1.0.0"
+    assert created.status_reason == "In evaluation"
+    assert client.get_agent_plugin_version(**version) == created
+    assert client.update_agent_plugin_version(**version).status_reason == "In evaluation"
+    assert client.update_agent_plugin_version(**version, status_reason=None).status_reason is None
+    client.update_agent_plugin_version(**version, status_reason="Testing")
+    assert client.update_agent_plugin_version(**version, status="active").status_reason is None
+    with pytest.raises(MlflowException, match="status"):
+        client.update_agent_plugin_version(**version, status=None)
+    with pytest.raises(MlflowException, match="reason"):
+        client.update_agent_plugin_version(**version, status_reason="Cannot set while active")
+    client.set_agent_plugin_tag(**identity, key="team", value="dev")
+    client.set_agent_plugin_version_tag(**version, key="eval/score", value="95")
+    client.set_agent_plugin_alias(**version, alias="prod")
+    assert client.get_agent_plugin(**identity).tags == {"team": "dev"}
+    assert client.get_latest_agent_plugin_version(**identity).tags == {"eval/score": "95"}
+    assert client.get_agent_plugin_version_by_alias(**identity, alias="prod").version == "1.0.0"
+    client.delete_agent_plugin_version_tag(**version, key="eval/score")
+    client.delete_agent_plugin_tag(**identity, key="team")
+    client.delete_agent_plugin_alias(**identity, alias="prod")
+    assert client.get_agent_plugin_version(**version).tags == {}
+    parent = client.get_agent_plugin(**identity)
+    assert (parent.tags, parent.aliases) == ({}, {})
+    assert parent.source_type == SkillSourceType.ASSEMBLED
+    assert parent.asset_counts == {"skills": 0, "mcp_servers": 0}
+    client.update_agent_plugin_version(**version, status="deprecated", status_reason="Old")
+    client.delete_agent_plugin_version(**version, status_reason="Retired")
+    with store.ManagedSessionMaker() as session:
+        deleted = session.query(SqlAgentPluginVersion).filter_by(**identity, version="1.0.0").one()
+        assert deleted.status_reason == "Retired"
+    assert client.get_agent_plugin(**identity).source_type is None
+    client.delete_agent_plugin(**identity, cascade=True)
+    with pytest.raises(MlflowException, match="review.tools") as error:
+        client.get_agent_plugin(**identity)
+    assert error.value.error_code == "RESOURCE_DOES_NOT_EXIST"
+
+
+def test_agent_plugin_member_registration_and_paged_search(registry_client):
+    client, store = registry_client
+    store.create_skill_version(
+        "review", organization="acme", source_type="git", source="https://example.com/review.git"
+    )
+    store.set_skill_alias("review", "prod", 1, organization="acme")
+    store.create_mcp_server("com.example/search")
+    endpoint = MCPAccessEndpoint(
+        server_name="com.example/search", url="https://example.com/mcp", created_by="read-only"
+    )
+    original = deepcopy(endpoint)
+    created = register_agent_plugin(
+        name="review-tools",
+        organization="acme",
+        version="1",
+        skills=["skills:/@acme/review@prod"],
+        mcp_servers={"search": endpoint},
+    )
+    assert endpoint == original
+    assert created.skills == ["skills:/@acme/review/1"]
+    endpoint_id = created.mcp_servers["search"].id
+    assert isinstance(endpoint_id, str)
+    assert endpoint_id
+    assert created.mcp_servers["search"].url is None
+    fetched = MCPAccessEndpoint(id=endpoint_id, created_by="admin", url="https://ignored.example")
+    submitted = deepcopy(fetched)
+    for name, number in [("review-tools", "2"), ("z-tools", "1")]:
+        if name == "z-tools":
+            client.create_agent_plugin(name=name, organization="acme")
+        created_version = client.create_agent_plugin_version(
+            name=name,
+            organization="acme",
+            version=number,
+            mcp_servers={"search": fetched},
+            status="draft",
+            status_reason="Testing",
+        )
+        assert created_version.status_reason == "Testing"
+        assert created_version.mcp_servers["search"].id == endpoint_id
+    assert fetched == submitted
+    filters = {
+        "filter_string": "mcp_member_name = 'search' AND mcp_server_name = 'com.example/search'",
+        "max_results": 1,
+    }
+    first = search_agent_plugins(**filters, order_by=["name ASC"])
+    assert [parent.name for parent in first] == ["review-tools"]
+    assert first[0] == client.get_agent_plugin(name="review-tools", organization="acme")
+    assert first[0].asset_counts == {"skills": 1, "mcp_servers": 1}
+    assert first.token
+    second = client.search_agent_plugins(**filters, order_by=["name ASC"], page_token=first.token)
+    assert [parent.name for parent in second] == ["z-tools"]
+    assert second.token is None
+    query = dict(name="review-tools", organization="acme", order_by=["version ASC"], **filters)
+    versions = client.search_agent_plugin_versions(**query)
+    assert [v.version for v in versions] == ["1.0.0"]
+    assert versions.token
+    last = client.search_agent_plugin_versions(**query, page_token=versions.token)
+    assert [v.version for v in last] == ["2.0.0"]
+    assert last.token is None
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (
+            GitSource("https://example.com/repo", ref="main", subpath="plugin"),
+            GitSource("https://example.com/repo", ref="main", subpath="plugin"),
+        ),
+        (
+            OCISource("quay.io/acme/plugin:stable", subpath="plugin"),
+            OCISource("quay.io/acme/plugin:stable", subpath="plugin"),
+        ),
+        (
+            ZipSource("https://example.com/package", subpath="plugin"),
+            ZipSource("https://example.com/package", subpath="plugin"),
+        ),
+        (
+            "mlflow-artifacts:/agent-plugins/uploads/pkg",
+            MlflowSource("mlflow-artifacts:/agent-plugins/uploads/pkg"),
+        ),
+    ],
+)
+def test_agent_plugin_packaged_source_round_trip(registry_client, source, expected):
+    client, _ = registry_client
+    assembled = register_agent_plugin(name="review-tools", version="1")
+    assert assembled.source_type == SkillSourceType.ASSEMBLED
+    manifest = {
+        "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+        "name": "review-tools",
+        "version": "2.1",
+    }
+    packaged = client.create_agent_plugin_version(
+        name="review-tools", plugin_json=manifest, source=source
+    )
+    assert packaged.version == "2.1.0"
+    assert packaged.source == expected
+    assert packaged == client.get_latest_agent_plugin_version(name="review-tools")
+    (parent,) = search_agent_plugins()
+    assert parent.source_type == packaged.source_type
+    assert parent.asset_counts == {"skills": 0, "mcp_servers": 0}
+
+
+@pytest.mark.parametrize(
+    "source", ["https://example.com/ambiguous", "./plugin", "runs:/abc/plugin"]
+)
+def test_agent_plugin_rejects_ambiguous_or_unstored_source(source):
+    with pytest.raises(MlflowException, match="source") as error:
+        register_agent_plugin(
+            plugin_json={"$schema": "schema", "name": "tools", "version": "1"}, source=source
+        )
+    assert error.value.error_code == "INVALID_PARAMETER_VALUE"
+
+
+def test_agent_plugin_reads_unavailable_endpoint_by_id_without_lookups(store):
+    wire = {
+        "name": "tools",
+        "version": "1.0.0",
+        "plugin_json": {"version": "1.0.0"},
+        "mcp_servers": {"member": {"endpoint_id": "unreadable"}},
+    }
+    with mock.patch.object(store, "_registry_request", return_value=wire) as request:
+        result = store.get_agent_plugin_version("tools", "1.0.0")
+    assert result.mcp_servers["member"].id == "unreadable"
+    request.assert_called_once_with("GET", "/api/3.0/mlflow/agent-plugins/tools/versions/1.0.0")
+
+
+def test_agent_plugin_search_uses_workspace_and_credentials(store):
+    response = Response()
+    response.status_code = 200
+    response._content = b'{"agent_plugins": []}'
+    with (
+        WorkspaceContext("team-a"),
+        mock.patch.object(store, "_probe_workspace_support", return_value=True),
+        mock.patch(
+            "mlflow.utils.rest_utils._get_http_response_with_retries", return_value=response
+        ) as request,
+    ):
+        assert store.search_agent_plugins() == []
+    assert request.call_args.kwargs["headers"][WORKSPACE_HEADER_NAME] == "team-a"
+    assert request.call_args.kwargs["headers"]["Authorization"] == "Bearer test-token"
+
+
+def test_agent_plugin_endpoint_request_fields(store):
+    fresh = MCPAccessEndpoint(
+        client_config={"type": "streamable-http", "url": "https://example.com/mcp"},
+        created_by="user",
+        last_updated_timestamp=10,
+    )
+    existing = MCPAccessEndpoint(id="saved", url="https://ignored.example", created_by="user")
+    servers = {"remote": fresh, "saved": existing, "ref": MCPAccessEndpoint(id="other")}
+    original = deepcopy(servers)
+    wire = {"name": "tools", "version": "1.0.0", "plugin_json": {"version": "1.0.0"}}
+    with mock.patch.object(store, "_registry_request", return_value=wire) as request:
+        store.register_agent_plugin(name="tools", version="1", mcp_servers=servers)
+    assert request.call_args.kwargs["json"]["mcp_servers"] == {
+        "remote": {"client_config": fresh.client_config},
+        "saved": {"endpoint_id": "saved"},
+        "ref": {"endpoint_id": "other"},
+    }
+    assert servers == original
+
+
+def test_agent_plugin_manifest_is_validated_before_json_encoding():
+    with pytest.raises(MlflowException, match="keys must be strings"):
+        register_agent_plugin(
+            plugin_json={
+                "$schema": "schema",
+                "name": "tools",
+                "version": "1",
+                "extensions": {1: "invalid"},
+            }
+        )
