@@ -4,7 +4,7 @@ import { FormattedMessage } from 'react-intl';
 import { useResizeObserver } from '@databricks/web-shared/hooks';
 
 /** Callers key this by `text` so a new description starts collapsed. */
-export const SkillExpandableDescription = ({ text }: { text: string }) => {
+export const ExpandableDescription = ({ text, componentId }: { text: string; componentId: string }) => {
   const { theme } = useDesignSystemTheme();
   const textRef = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
@@ -32,16 +32,11 @@ export const SkillExpandableDescription = ({ text }: { text: string }) => {
         {text}
       </div>
       {(overflows || expanded) && (
-        <Button
-          componentId="mlflow.skill_registry.detail.description_toggle"
-          type="link"
-          size="small"
-          onClick={() => setExpanded((current) => !current)}
-        >
+        <Button componentId={componentId} type="link" size="small" onClick={() => setExpanded((current) => !current)}>
           {expanded ? (
-            <FormattedMessage defaultMessage="Show less" description="Collapses a long skill description" />
+            <FormattedMessage defaultMessage="Show less" description="Collapses a long description" />
           ) : (
-            <FormattedMessage defaultMessage="Read more" description="Expands a long skill description" />
+            <FormattedMessage defaultMessage="Read more" description="Expands a long description" />
           )}
         </Button>
       )}

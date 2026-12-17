@@ -15,4 +15,6 @@ Open these paths on the frontend dev server:
 
 Edit `dev-stub-data.ts` to change sample plugins.
 
+On a plugin's detail page, choose **More actions → Delete** to test deleting that plugin and its versions. Use **Delete version** in the version pane to delete only the selected draft or deprecated version. Deletions only change the in-memory fixtures and reset on reload.
+
 Stubs are for development only. Restart without the environment variable to disable them.

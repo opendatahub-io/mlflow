@@ -82,6 +82,70 @@ describe('agent plugin dev stub', () => {
   });
 
   it.each([
+    ['pr-workflow', 'research', ['2.1.0', '2.0.0', '1.0.0']],
+    ['local-tools', '', ['1.2.0', '1.1.0', '1.0.0']],
+    ['experimental-review', 'acme', ['1.0.0-beta.10+build.12', '1.0.0-beta.2+build.7', '1.0.0-beta.1']],
+    ['incident-response', 'platform', ['11.0.0-rc.1', '10.2.0', '2.9.0']],
+  ])('serves multiple versions of %s in organization %s', async (name, organization, expectedVersions) => {
+    stop = startAgentPluginDevStub();
+
+    const result = await AgentPluginApi.searchPluginVersions(name, { order_by: ['version DESC'] }, organization);
+    expect(result.agent_plugin_versions.map(({ version }) => version)).toEqual(expectedVersions);
+    for (const version of result.agent_plugin_versions) {
+      expect(version.plugin_json).toMatchObject({ name, version: version.version });
+      expect(await AgentPluginApi.getPluginVersion(name, version.version, organization)).toEqual(version);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('paginates a long version list and serves a version beyond the first page directly', async () => {
+    stop = startAgentPluginDevStub();
+
+    const name = 'long-version-list';
+    const organization = 'acme';
+    const params = { max_results: 100, order_by: ['version DESC'] };
+    const first = await AgentPluginApi.searchPluginVersions(name, params, organization);
+    expect(first.agent_plugin_versions).toHaveLength(100);
+    expect(first.next_page_token).toBeTruthy();
+    expect(await AgentPluginApi.getPluginVersion(name, '1.0.1', organization)).toMatchObject({ version: '1.0.1' });
+
+    const second = await AgentPluginApi.searchPluginVersions(
+      name,
+      { ...params, page_token: first.next_page_token ?? undefined },
+      organization,
+    );
+    expect(second.next_page_token).toBeNull();
+    expect([...first.agent_plugin_versions, ...second.agent_plugin_versions].map(({ version }) => version)).toEqual(
+      Array.from({ length: 120 }, (_, index) => `1.0.${120 - index}`),
+    );
+  });
+
+  it('keeps the latest active version separate from a newer draft and resolves aliases across versions', async () => {
+    stop = startAgentPluginDevStub();
+
+    const plugin = await AgentPluginApi.getPlugin('incident-response', 'platform');
+    expect(plugin).toMatchObject({
+      latest_version: '10.2.0',
+      status: AgentPluginStatus.ACTIVE,
+      asset_counts: { skills: 2, mcp_servers: 0 },
+      aliases: [
+        { alias: 'next', version: '11.0.0-rc.1' },
+        { alias: 'production', version: '10.2.0' },
+      ],
+    });
+    expect(await AgentPluginApi.resolvePluginAlias('incident-response', 'next', 'platform')).toMatchObject({
+      version: '11.0.0-rc.1',
+      status: AgentPluginStatus.DRAFT,
+      tags: { playbook: 'v11' },
+    });
+    expect(await AgentPluginApi.resolvePluginAlias('incident-response', 'production', 'platform')).toMatchObject({
+      version: '10.2.0',
+      status: AgentPluginStatus.ACTIVE,
+      tags: { playbook: 'v10' },
+    });
+  });
+
+  it.each([
     ["organization = ''", 'local-tools', ''],
     ["organization = 'research' AND name = 'pr-workflow'", 'pr-workflow', 'research'],
     ["status = 'draft' AND source_type = 'git'", 'experimental-review', 'acme'],

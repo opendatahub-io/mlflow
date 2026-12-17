@@ -1,8 +1,8 @@
 import { CopyIcon, useDesignSystemTheme } from '@databricks/design-system';
 import { CodeSnippet } from '@databricks/web-shared/snippet';
 
-import { CopyButton } from '../../shared/building_blocks/CopyButton';
-import { overlayButtonStyles } from '../../common/styles/registry-styles';
+import { CopyButton } from '../../../shared/building_blocks/CopyButton';
+import { overlayButtonStyles } from '../../styles/registry-styles';
 
 export type SnippetFormat = 'cli' | 'python';
 
@@ -11,11 +11,13 @@ export const CopyableSnippet = ({
   code,
   format,
   copyLabel,
+  wrapLongLines,
 }: {
   componentId: string;
   code: string;
   format: SnippetFormat;
   copyLabel: string;
+  wrapLongLines?: boolean;
 }) => {
   const { theme } = useDesignSystemTheme();
   return (
@@ -31,7 +33,12 @@ export const CopyableSnippet = ({
       <CodeSnippet
         language={format === 'python' ? 'python' : 'bash'}
         theme={theme.isDarkMode ? 'duotoneDark' : 'light'}
-        style={{ padding: theme.spacing.sm, paddingRight: theme.spacing.xl + theme.spacing.sm }}
+        wrapLongLines={wrapLongLines}
+        style={{
+          padding: theme.spacing.sm,
+          paddingRight: theme.spacing.xl + theme.spacing.sm,
+          overflowWrap: wrapLongLines ? 'anywhere' : undefined,
+        }}
       >
         {code}
       </CodeSnippet>

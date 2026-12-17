@@ -38,6 +38,7 @@ export const MCP_QUERY_KEYS = {
   SERVER_VERSIONS: 'mcp_server_versions',
   SERVER_LATEST_VERSION: 'mcp_server_latest_version',
   SERVER_ENDPOINTS: 'mcp_server_endpoints',
+  ACCESS_ENDPOINT: 'mcp_access_endpoint',
 } as const;
 
 export const resolveDisplayName = (server: { display_name?: string; name: string }): string => {
