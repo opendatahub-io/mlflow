@@ -13,18 +13,24 @@ from mlflow.genai.skill_content.errors import (
     invalid_content,
     source_unavailable,
 )
-from mlflow.genai.skill_content.paths import normalize_subpath, resolve_contained
+from mlflow.genai.skill_content.paths import (
+    canonical_relative_path,
+    normalize_subpath,
+    resolve_contained,
+)
 from mlflow.protos.databricks_pb2 import TEMPORARILY_UNAVAILABLE, ErrorCode
 from mlflow.utils.uri import validate_path_is_safe
 
 
 def _artifact_child_uri(uri: str, path: str) -> str:
-    # A literal directory name must survive URI parsing without changing the selected tree.
+    # URI parsers strip leading spaces at the start of a URI, but not in a child name.
+    child = f"parent/{path}"
     try:
-        validated = validate_path_is_safe(path)
+        relative = canonical_relative_path(path)
+        validated = validate_path_is_safe(child)
     except (MlflowException, ValueError):
         raise invalid_content("Invalid MLflow artifact path.") from None
-    if validated != path or "?" in path or "#" in path:
+    if relative != path or validated != child or "?" in path or "#" in path:
         raise invalid_content("Invalid MLflow artifact path.")
     return f"{uri.rstrip('/')}/{path}"
 

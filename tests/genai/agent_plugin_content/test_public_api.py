@@ -390,10 +390,11 @@ def test_run_uri_cannot_select_a_different_plugin(tmp_path, suffix, subpath):
 
 
 def test_run_download_preserves_leading_space_in_directory_name(plugin_source):
+    plugin = plugin_source / "packages/plugin"
+    (plugin / " docs").mkdir()
+    (plugin / " docs/README.md").write_text("Plugin documentation")
     with mlflow.start_run() as run:
-        mlflow.log_artifacts(
-            str(plugin_source / "packages/plugin"), artifact_path="packages/ plugin"
-        )
+        mlflow.log_artifacts(str(plugin), artifact_path="packages/ plugin")
 
     preview = introspect_agent_plugin(source=f"runs:/{run.info.run_id}", subpath="packages/ plugin")
     assert preview.plugin_name == "review-tools"
