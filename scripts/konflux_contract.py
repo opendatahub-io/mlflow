@@ -307,8 +307,7 @@ class ContractChecker:
             _metadata_namespace(text) == self.target["namespace"],
             f"PipelineRun namespace must be {self.target['namespace']}",
         )
-        additional_param = self.target["additional_param"]
-        if additional_param:
+        if additional_param := self.target["additional_param"]:
             additional_values = _param_list(params, additional_param)
             self.require(
                 self.target["additional_value"] in additional_values,

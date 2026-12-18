@@ -129,7 +129,9 @@ class PipelineContractTest(unittest.TestCase):
 
     def test_red_hat_data_services_rhoai_3_7_ea_profile_uses_the_base_branch_revision(self) -> None:
         text = self.read_pipeline_fixture("red-hat-data-services-rhoai-3-7")
-        text, replacements = re.subn(r"value: 'rhoai-3\.7'", "value: 'rhoai-3.7-ea.1'", text)
+        text, replacements = re.subn(
+            r"value: [\"']rhoai-3\.7[\"']", 'value: "rhoai-3.7-ea.1"', text
+        )
         self.assertEqual(replacements, 1)
 
         checker = ContractChecker(
