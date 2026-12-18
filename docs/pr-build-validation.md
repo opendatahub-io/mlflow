@@ -2,9 +2,10 @@
 
 This workflow validates both the Konflux input contract and the image that the
 Konflux PR PipelineRun publishes for `.tekton/mlflow-pull-request.yaml`. The
-target profile is selected from `github.repository_owner`, so the ODH repository
-validates `quay.io/opendatahub/mlflow` while the RHDS fork validates its
-`quay.io/rhoai/pull-request-pipelines` release-branch image.
+target profile is selected from `github.repository_owner` and, for RHDS, from the
+PR base branch. The ODH repository validates `quay.io/opendatahub/mlflow`; the
+RHDS fork validates the PipelineRun shape that is live on `main`, `rhoai-3.7`
+or the `rhoai-3.5`/`rhoai-3.6` maintenance branches.
 
 It is intentionally not a replacement for the upstream Python and JavaScript
 test suites. It checks the contract between the PipelineRun, the hermetic
@@ -33,22 +34,32 @@ The PipelineRun is the source of truth:
 - `hermetic: 'true'`
 - one output image and one PR PipelineRun
 - four prefetch inputs: two pip groups, one Yarn group and one RPM group
-- four build platforms: `amd64`, `arm64`, `ppc64le`, `s390x`
+- the build platforms that the selected target actually declares
 
-The checker selects expected product values by target repository through
-`KONFLUX_TARGET` (or `--target`):
+The checker selects expected product values through `KONFLUX_TARGET` (or
+`--target`) and, for RHDS, `KONFLUX_BASE_BRANCH` (or `--base-branch`):
 
 - `opendatahub` uses the `quay.io/opendatahub/mlflow:odh-pr` image, the ODH
-  central pipeline repository and `open-data-hub-tenant`.
-- `red-hat-data-services` uses the `quay.io/rhoai/pull-request-pipelines` image,
-  the RHDS central repository, pipeline path, namespace and additional tags.
+  central pipeline repository and `open-data-hub-tenant`. It builds four
+  architectures and publishes the `odh-pr-{{revision}}` tag.
+- `red-hat-data-services` on `main`, `stable` and `rhoai-3.8+` uses
+  `quay.io/rhoai/odh-mlflow-rhel9:on-pr-{{pull_request_number}}`, the RHDS
+  central repository, `additional-labels`, the CEL pipeline revision and the
+  two-platform `amd64`/`arm64` list.
+- `red-hat-data-services` on `rhoai-3.7` uses the same output image, the fixed
+  base-branch pipeline revision and the four-platform list.
+- `red-hat-data-services` on `rhoai-3.5`, `rhoai-3.6` and their EA branches uses
+  `quay.io/rhoai/pull-request-pipelines:mlflow-{{revision}}`, `additional-tags`,
+  the `{{ target_branch }}` pipeline revision and the four-platform list.
 
-The workflow chooses the profile with `github.repository_owner`. The published
-image repository and PR tag prefix are then derived from that profile, rather
-than duplicated in the workflow.
+The workflow chooses the profile with `github.repository_owner` and
+`github.base_ref`. The published image repository, PR tag template and Konflux
+check name are then derived from that profile, rather than duplicated in the
+workflow.
 
-Both profiles use the same shared Dockerfile, prefetch, architecture and lockfile
-assertions. The settings must not be mixed between profiles.
+All profiles use the same shared Dockerfile, prefetch and lockfile assertions;
+the image reference, architecture list and product values remain
+profile-specific and must not be mixed.
 
 The checker also verifies:
 
@@ -74,17 +85,20 @@ The checker also verifies:
 ## Multi-arch behaviour
 
 CI builds one concrete artifact for `linux/amd64` only. That is deliberate: the
-GitHub-hosted runner cannot execute or prove the `arm64`, `ppc64le` or `s390x`
-legs. The static check fails if the Tekton platform list loses any of those
-architecture legs, and the workflow never presents the amd64 image as a
+GitHub-hosted runner cannot execute or prove the other architecture legs. The
+static check fails if the Tekton platform list loses an architecture that the
+selected profile requires: four legs on ODH and the RHDS maintenance branches,
+two legs on RHDS `main`. The workflow never presents the amd64 image as a
 multi-arch proof. Actual multi-arch assembly remains owned by
-`odh-konflux-central/pipeline/multi-arch-container-build.yaml`.
+`odh-konflux-central/pipeline/multi-arch-container-build.yaml` and
+`red-hat-data-services/konflux-central/pipelines/multi-arch-container-build.yaml`.
 
 ## Local use
 
 ```bash
 bash scripts/validate-build.sh static
-KONFLUX_TARGET=red-hat-data-services bash scripts/validate-build.sh static
+KONFLUX_TARGET=red-hat-data-services KONFLUX_BASE_BRANCH=main \
+  bash scripts/validate-build.sh static
 bash scripts/validate-build.sh python-hermetic
 bash scripts/validate-build.sh yarn-hermetic
 bash scripts/validate-build.sh image
@@ -140,9 +154,9 @@ always runs and distinguishes an intentional skip from a job that never ran.
 ## Published-image validation
 
 `image-validation` builds locally for fast feedback, but it is not evidence for
-the artifact a consumer receives. The `konflux-image` job waits for the
-`Red Hat Konflux / mlflow-on-pull-request` check, derives the PR image reference
-from the selected target profile, resolves the manifest-list digest with
+the artifact a consumer receives. The `konflux-image` job waits for the Konflux
+check whose name contains `on-pull-request`, derives the PR image reference from
+the selected target profile, resolves the manifest-list digest with
 `docker buildx imagetools inspect`, pulls the immutable digest reference, and
 requires the image's `git.commit` label to equal the PR head SHA. It then runs
 the in-image contract and runtime smoke checks against that digest and records
@@ -152,10 +166,13 @@ distribution, version, entry-point and UI checks live in
 
 The digest is resolved dynamically; it is never hardcoded in the repository.
 
-The job polls the Konflux check for up to 100 minutes (`KONFLUX_WAIT_ATTEMPTS`
-x `KONFLUX_POLL_SECONDS` in `scripts/validate-konflux-image.sh`) with a
-120-minute job cap. The four-platform hermetic PipelineRun has taken between
-roughly 50 and 90 minutes on this repository, so a shorter window fails
+The job polls the Konflux check against a 100-minute elapsed-time budget
+(`KONFLUX_WAIT_BUDGET_SECONDS` in `scripts/validate-konflux-image.sh`) under the
+120-minute job cap. The budget covers slow API calls as well as sleep time, so
+the script's own timeout error stays reachable. The digest pulls then share a
+5-minute budget (`KONFLUX_PULL_BUDGET_SECONDS`), leaving roughly 15 minutes for
+the in-image validation. The four-platform hermetic PipelineRun has taken
+between roughly 50 and 90 minutes on this repository, so a shorter window fails
 otherwise successful builds. Once the check has completed, a re-run of the job
 reuses the published image and resolves the digest immediately.
 

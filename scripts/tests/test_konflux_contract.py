@@ -13,7 +13,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from _test_support import make_temp_dir
-from konflux_contract import DEFAULT_TARGET, ContractChecker, image_reference_parts
+from konflux_contract import (
+    DEFAULT_TARGET,
+    TARGETS,
+    ContractChecker,
+    image_reference_parts,
+    resolve_target,
+)
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 PIPELINE_PATH = Path(".tekton/mlflow-pull-request.yaml")
@@ -35,9 +41,10 @@ class PipelineContractTest(unittest.TestCase):
 
     def test_live_pipeline_contract_matches_selected_target(self) -> None:
         target = os.environ.get("KONFLUX_TARGET", DEFAULT_TARGET)
+        base_branch = os.environ.get("KONFLUX_BASE_BRANCH", "")
         text = (REPOSITORY_ROOT / PIPELINE_PATH).read_text(encoding="utf-8")
 
-        checker = ContractChecker(self.make_pipeline_fixture(text), target)
+        checker = ContractChecker(self.make_pipeline_fixture(text), target, base_branch)
         checker.check_pipeline()
         self.assertEqual(checker.failures, [])
 
@@ -98,21 +105,74 @@ class PipelineContractTest(unittest.TestCase):
             )
         )
 
-    def test_red_hat_data_services_profile_accepts_its_pipeline_values(self) -> None:
+    def test_red_hat_data_services_main_profile_accepts_its_pipeline_values(self) -> None:
         text = self.read_pipeline_fixture("red-hat-data-services")
-        checker = ContractChecker(self.make_pipeline_fixture(text), "red-hat-data-services")
+        checker = ContractChecker(self.make_pipeline_fixture(text), "red-hat-data-services", "main")
         checker.check_pipeline()
         self.assertEqual(checker.failures, [])
+
+    def test_red_hat_data_services_legacy_profile_accepts_its_pipeline_values(self) -> None:
+        text = self.read_pipeline_fixture("red-hat-data-services-rhoai-3-5")
+        checker = ContractChecker(
+            self.make_pipeline_fixture(text), "red-hat-data-services", "rhoai-3.5"
+        )
+        checker.check_pipeline()
+        self.assertEqual(checker.failures, [])
+
+    def test_red_hat_data_services_rhoai_3_7_profile_accepts_its_pipeline_values(self) -> None:
+        text = self.read_pipeline_fixture("red-hat-data-services-rhoai-3-7")
+        checker = ContractChecker(
+            self.make_pipeline_fixture(text), "red-hat-data-services", "rhoai-3.7"
+        )
+        checker.check_pipeline()
+        self.assertEqual(checker.failures, [])
+
+    def test_red_hat_data_services_rhoai_3_7_ea_profile_uses_the_base_branch_revision(self) -> None:
+        text = self.read_pipeline_fixture("red-hat-data-services-rhoai-3-7")
+        text, replacements = re.subn(r"value: 'rhoai-3\.7'", "value: 'rhoai-3.7-ea.1'", text)
+        self.assertEqual(replacements, 1)
+
+        checker = ContractChecker(
+            self.make_pipeline_fixture(text), "red-hat-data-services", "rhoai-3.7-ea.1"
+        )
+        checker.check_pipeline()
+        self.assertEqual(checker.failures, [])
+
+    def test_red_hat_data_services_profile_is_selected_by_base_branch(self) -> None:
+        expected = {
+            "main": "red-hat-data-services",
+            "stable": "red-hat-data-services",
+            "rhoai-3.8EA1": "red-hat-data-services",
+            "rhoai-3.7": "red-hat-data-services-rhoai-3.7",
+            "rhoai-3.7-ea.1": "red-hat-data-services-rhoai-3.7",
+            "rhoai-3.6": "red-hat-data-services-legacy",
+            "rhoai-3.5-ea.2": "red-hat-data-services-legacy",
+        }
+        for branch, target in expected.items():
+            with self.subTest(branch=branch):
+                self.assertEqual(resolve_target("red-hat-data-services", branch), target)
 
     def test_target_profiles_expose_pr_image_references(self) -> None:
         self.assertEqual(
             image_reference_parts("opendatahub"),
-            ("quay.io/opendatahub/mlflow", "odh-pr-"),
+            ("quay.io/opendatahub/mlflow", "odh-pr-{{revision}}"),
         )
         self.assertEqual(
             image_reference_parts("red-hat-data-services"),
-            ("quay.io/rhoai/pull-request-pipelines", "mlflow-"),
+            ("quay.io/rhoai/odh-mlflow-rhel9", "on-pr-{{pull_request_number}}"),
         )
+        self.assertEqual(
+            image_reference_parts("red-hat-data-services", "rhoai-3.5"),
+            ("quay.io/rhoai/pull-request-pipelines", "mlflow-{{revision}}"),
+        )
+        self.assertEqual(
+            image_reference_parts("red-hat-data-services", "rhoai-3.7"),
+            ("quay.io/rhoai/odh-mlflow-rhel9", "on-pr-{{pull_request_number}}"),
+        )
+
+    def test_target_profiles_expose_the_konflux_check_app(self) -> None:
+        self.assertEqual(TARGETS["opendatahub"]["check_app_prefix"], "red-hat-konflux")
+        self.assertEqual(TARGETS["red-hat-data-services"]["check_app_prefix"], "konflux-internal")
 
 
 class YarnContractTest(unittest.TestCase):
