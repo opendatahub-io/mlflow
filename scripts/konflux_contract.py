@@ -24,6 +24,10 @@ EXPECTED_PLATFORMS = (
     "linux/ppc64le",
     "linux/s390x",
 )
+RHDS_TWO_PLATFORMS = (
+    "linux-extra-fast/amd64",
+    "linux-m2xlarge/arm64",
+)
 REQUIRED_ARCHES = ("x86_64", "aarch64", "ppc64le", "s390x")
 REQUIRED_BUILD_ARCHES = ("amd64", "arm64", "ppc64le", "s390x")
 PIP_REQUIREMENTS = (
@@ -52,44 +56,109 @@ EXPECTED_CMD = [
 TARGETS = {
     "opendatahub": {
         "image": "quay.io/opendatahub/mlflow:odh-pr",
+        "pr_image_tag": "odh-pr-{{revision}}",
         "central_url": "https://github.com/opendatahub-io/odh-konflux-central.git",
         "pipeline_path": "pipeline/multi-arch-container-build.yaml",
         "pipeline_revision": "main",
         "namespace": "open-data-hub-tenant",
-        "additional_tag": "odh-pr-{{revision}}",
+        "additional_param": "additional-tags",
+        "additional_value": "odh-pr-{{revision}}",
         "central_label": "odh-konflux-central",
+        "platforms": EXPECTED_PLATFORMS,
+        "required_arches": REQUIRED_BUILD_ARCHES,
+        "check_app_prefix": "red-hat-konflux",
+        "check_name_contains": "on-pull-request",
     },
     "red-hat-data-services": {
+        "image": "quay.io/rhoai/odh-mlflow-rhel9:on-pr-{{pull_request_number}}",
+        "pr_image_tag": "on-pr-{{pull_request_number}}",
+        "central_url": "https://github.com/red-hat-data-services/konflux-central.git",
+        "pipeline_path": "pipelines/multi-arch-container-build.yaml",
+        "pipeline_revision": (
+            r'{{ cel: pac.target_branch.matches("^rhoai-\\d+\\.\\d+(-ea\\.\\d+)?$") '
+            '? pac.target_branch : "main" }}'
+        ),
+        "namespace": "rhoai-tenant",
+        "additional_param": "additional-labels",
+        "additional_value": "version=on-pr-{{revision}}",
+        "central_label": "red-hat-data-services/konflux-central",
+        "platforms": RHDS_TWO_PLATFORMS,
+        "required_arches": ("amd64", "arm64"),
+        "check_app_prefix": "konflux-internal",
+        "check_name_contains": "on-pull-request",
+    },
+    "red-hat-data-services-rhoai-3.7": {
+        "image": "quay.io/rhoai/odh-mlflow-rhel9:on-pr-{{pull_request_number}}",
+        "pr_image_tag": "on-pr-{{pull_request_number}}",
+        "central_url": "https://github.com/red-hat-data-services/konflux-central.git",
+        "pipeline_path": "pipelines/multi-arch-container-build.yaml",
+        "pipeline_revision": "{{ base_branch }}",
+        "namespace": "rhoai-tenant",
+        "additional_param": None,
+        "additional_value": None,
+        "central_label": "red-hat-data-services/konflux-central",
+        "platforms": EXPECTED_PLATFORMS,
+        "required_arches": REQUIRED_BUILD_ARCHES,
+        "check_app_prefix": "konflux-internal",
+        "check_name_contains": "on-pull-request",
+    },
+    "red-hat-data-services-legacy": {
         "image": "quay.io/rhoai/pull-request-pipelines:mlflow-{{revision}}",
+        "pr_image_tag": "mlflow-{{revision}}",
         "central_url": "https://github.com/red-hat-data-services/konflux-central.git",
         "pipeline_path": "pipelines/multi-arch-container-build.yaml",
         "pipeline_revision": "{{ target_branch }}",
         "namespace": "rhoai-tenant",
-        "additional_tag": "pr-{{pull_request_number}}-into-{{target_branch}}",
+        "additional_param": "additional-tags",
+        "additional_value": "pr-{{pull_request_number}}-into-{{target_branch}}",
         "central_label": "red-hat-data-services/konflux-central",
+        "platforms": EXPECTED_PLATFORMS,
+        "required_arches": REQUIRED_BUILD_ARCHES,
+        "check_app_prefix": "konflux-internal",
+        "check_name_contains": "on-pull-request",
     },
 }
 DEFAULT_TARGET = "opendatahub"
-REVISION_TEMPLATE = "{{revision}}"
 
 
-def image_reference_parts(target: str) -> tuple[str, str]:
-    """Return the PR image repository and the mutable tag prefix for a target profile."""
+def resolve_target(target: str, base_branch: str = "") -> str:
+    """Resolve the generic RHDS target to the profile for the PR base branch."""
     if target not in TARGETS:
         raise ValueError(f"unknown target {target!r}; choose from {sorted(TARGETS)}")
-    profile = TARGETS[target]
-    repository, separator, tag = profile["image"].rpartition(":")
+    if target != "red-hat-data-services" or not base_branch.strip():
+        return target
+
+    branch = base_branch.strip()
+    if branch in {"main", "stable"}:
+        return "red-hat-data-services"
+    match = re.match(r"^rhoai-(\d+)\.(\d+)", branch)
+    if match is None:
+        return "red-hat-data-services"
+    minor = int(match.group(2))
+    if minor <= 6:
+        return "red-hat-data-services-legacy"
+    if minor == 7:
+        return "red-hat-data-services-rhoai-3.7"
+    return "red-hat-data-services"
+
+
+def image_reference_parts(target: str, base_branch: str = "") -> tuple[str, str]:
+    """Return the PR image repository and tag template for a target profile."""
+    profile = TARGETS[resolve_target(target, base_branch)]
+    repository, separator, _ = profile["image"].rpartition(":")
     if not separator or not repository:
         raise ValueError(f"target {target!r} has no tagged image reference")
-    if REVISION_TEMPLATE in tag:
-        prefix, separator, suffix = tag.partition(REVISION_TEMPLATE)
-        if not separator or suffix:
-            raise ValueError(f"target {target!r} image tag must end with {REVISION_TEMPLATE}")
-        return repository, prefix
-    prefix, separator, suffix = profile["additional_tag"].partition(REVISION_TEMPLATE)
-    if not separator or suffix:
+
+    tag = profile["pr_image_tag"]
+    placeholders = ("{{revision}}", "{{pull_request_number}}")
+    if not any(placeholder in tag for placeholder in placeholders):
         raise ValueError(f"target {target!r} has no revision-scoped PR tag")
-    return repository, prefix
+    remainder = tag
+    for placeholder in placeholders:
+        remainder = remainder.replace(placeholder, "")
+    if "{{" in remainder or "}}" in remainder:
+        raise ValueError(f"target {target!r} image tag has an unsupported template: {tag!r}")
+    return repository, tag
 
 
 def _emit(message: str) -> None:
@@ -97,12 +166,12 @@ def _emit(message: str) -> None:
 
 
 class ContractChecker:
-    def __init__(self, root: Path, target: str = DEFAULT_TARGET) -> None:
-        if target not in TARGETS:
-            raise ValueError(f"unknown target {target!r}; choose from {sorted(TARGETS)}")
+    def __init__(self, root: Path, target: str = DEFAULT_TARGET, base_branch: str = "") -> None:
+        resolved_target = resolve_target(target, base_branch)
         self.root = root.resolve()
-        self.target_name = target
-        self.target = TARGETS[target]
+        self.target_name = resolved_target
+        self.target = TARGETS[resolved_target]
+        self.base_branch = base_branch.strip()
         self.passed = 0
         self.failures: list[str] = []
         self.warnings: list[str] = []
@@ -219,9 +288,16 @@ class ContractChecker:
             _param_scalar(ref_params, "url") == self.target["central_url"],
             f"PipelineRun must resolve {self.target['central_url']}",
         )
+        expected_pipeline_revision = self.target["pipeline_revision"]
+        if expected_pipeline_revision == "{{ base_branch }}":
+            expected_pipeline_revision = self.base_branch
+            self.require(
+                bool(expected_pipeline_revision),
+                "the selected RHDS pipeline profile requires the PR base branch",
+            )
         self.require(
-            _param_scalar(ref_params, "revision") == self.target["pipeline_revision"],
-            f"PipelineRun central revision must be {self.target['pipeline_revision']!r}",
+            _param_scalar(ref_params, "revision") == expected_pipeline_revision,
+            f"PipelineRun central revision must be {expected_pipeline_revision!r}",
         )
         self.require(
             _param_scalar(ref_params, "pathInRepo") == self.target["pipeline_path"],
@@ -231,11 +307,13 @@ class ContractChecker:
             _metadata_namespace(text) == self.target["namespace"],
             f"PipelineRun namespace must be {self.target['namespace']}",
         )
-        additional_tags = _param_list(params, "additional-tags")
-        self.require(
-            self.target["additional_tag"] in additional_tags,
-            f"PipelineRun additional-tags must include {self.target['additional_tag']!r}",
-        )
+        additional_param = self.target["additional_param"]
+        if additional_param:
+            additional_values = _param_list(params, additional_param)
+            self.require(
+                self.target["additional_value"] in additional_values,
+                f"PipelineRun {additional_param} must include {self.target['additional_value']!r}",
+            )
 
         self.check_build_platforms(params)
         self.check_prefetch(params)
@@ -248,7 +326,8 @@ class ContractChecker:
             return
 
         arches = [platform.rsplit("/", 1)[-1] for platform in platforms]
-        missing = [arch for arch in REQUIRED_BUILD_ARCHES if arch not in arches]
+        required_arches = self.target["required_arches"]
+        missing = [arch for arch in required_arches if arch not in arches]
         self.require(
             not missing,
             "PipelineRun build-platforms is missing required architecture leg(s): "
@@ -258,17 +337,24 @@ class ContractChecker:
             len(arches) == len(set(arches)),
             f"PipelineRun build-platforms contains duplicate architectures: {platforms}",
         )
-        if tuple(platforms) != EXPECTED_PLATFORMS:
+        if tuple(platforms) != self.target["platforms"]:
             self.warn(
                 "PipelineRun runner labels changed from the reviewed contract "
-                f"{list(EXPECTED_PLATFORMS)} to {platforms}; "
-                "all four architecture legs are still present"
+                f"{list(self.target['platforms'])} to {platforms}; "
+                "all required architecture legs are still present"
             )
-        _emit(
-            "INFO: GitHub Actions builds linux/amd64 only. The four Tekton "
-            "build-platforms above are the multi-arch contract; an amd64 image is not "
-            "evidence for arm64, ppc64le or s390x."
-        )
+        if len(required_arches) == len(REQUIRED_BUILD_ARCHES):
+            _emit(
+                "INFO: GitHub Actions builds linux/amd64 only. The four Tekton "
+                "build-platforms above are the multi-arch contract; an amd64 image is not "
+                "evidence for arm64, ppc64le or s390x."
+            )
+        else:
+            _emit(
+                "INFO: GitHub Actions builds linux/amd64 only. The selected Tekton "
+                f"profile builds {', '.join(required_arches)}; the local image is not "
+                "evidence for the other architecture legs."
+            )
 
     def check_prefetch(self, text: str) -> None:
         raw_prefetch = _param_scalar(text, "prefetch-input")
@@ -369,15 +455,16 @@ class ContractChecker:
             binary = entry.get("binary")
             self.require(
                 isinstance(binary, dict) and binary.get("arch") == ":all:",
-                "the AIPCC pip prefetch must set binary.arch to :all: for the four build platforms",
+                "the AIPCC pip prefetch must set binary.arch to :all: for every build platform",
             )
 
         for entry in pypi_entries:
             binary = entry.get("binary")
             if not (isinstance(binary, dict) and binary.get("arch") == ":all:"):
                 self.warn(
-                    "the PyPI prefetch has no binary.arch=:all: while the image targets four "
-                    "architectures; confirm Hermeto fetches k8s/psycopg2 wheels for all legs "
+                    "the PyPI prefetch has no binary.arch=:all: while the selected profile "
+                    f"builds {len(self.target['required_arches'])} architectures; "
+                    "confirm Hermeto fetches k8s/psycopg2 wheels for all legs "
                     f"and pin the follow-up in {self.target['central_label']}"
                 )
 
@@ -848,9 +935,25 @@ class ContractChecker:
             "workflow must select the Konflux target profile from the repository owner",
         )
         self.require(
+            "KONFLUX_BASE_BRANCH" in workflow and "github.base_ref" in workflow,
+            "workflow must select the RHDS profile from the PR base branch",
+        )
+        self.require(
+            "PR_NUMBER" in workflow and "github.event.pull_request.number" in workflow,
+            "published-image validation must render the PR-number image tag",
+        )
+        self.require(
             "KONFLUX_IMAGE_REPOSITORY:" not in workflow
-            and "KONFLUX_IMAGE_TAG_PREFIX:" not in workflow,
+            and "KONFLUX_IMAGE_TAG_PREFIX:" not in workflow
+            and "KONFLUX_CHECK_NAME:" not in workflow,
             "published-image validation must derive its reference from the target profile",
+        )
+        self.require(
+            "KONFLUX_WAIT_ATTEMPTS" not in konflux_image_script
+            and "SECONDS" in konflux_image_script
+            and "KONFLUX_WAIT_BUDGET_SECONDS" in konflux_image_script
+            and "KONFLUX_PULL_BUDGET_SECONDS" in konflux_image_script,
+            "Konflux polling must use an elapsed-time budget that fits the job timeout",
         )
         self.require(
             not re.search(r"(?m)^\s*matrix:", workflow),
@@ -970,7 +1073,7 @@ def _mapping_block(text: str, key: str, indent: int) -> str:
             continue
         block: list[str] = []
         for child in lines[index + 1 :]:
-            if child.strip():
+            if child.strip() and not child.lstrip().startswith("#"):
                 child_indent = _line_indent(child)
                 if child_indent < indent:
                     break
@@ -1145,16 +1248,29 @@ def main() -> int:
         help="Product target profile (default: KONFLUX_TARGET or opendatahub)",
     )
     parser.add_argument(
+        "--base-branch",
+        default=os.environ.get("KONFLUX_BASE_BRANCH", ""),
+        help="PR base branch used to select the RHDS profile (default: KONFLUX_BASE_BRANCH)",
+    )
+    parser.add_argument(
         "--print-image-reference",
         action="store_true",
-        help="Print the target profile's PR image repository and mutable tag prefix as JSON",
+        help="Print the target profile's PR image repository, tag template and check name as JSON",
     )
     args = parser.parse_args()
     if args.print_image_reference:
-        repository, tag_prefix = image_reference_parts(args.target)
-        _emit(json.dumps({"repository": repository, "tag_prefix": tag_prefix}))
+        profile = TARGETS[resolve_target(args.target, args.base_branch)]
+        repository, tag_template = image_reference_parts(args.target, args.base_branch)
+        _emit(
+            json.dumps({
+                "repository": repository,
+                "tag_template": tag_template,
+                "check_app_prefix": profile["check_app_prefix"],
+                "check_name_contains": profile["check_name_contains"],
+            })
+        )
         return 0
-    return ContractChecker(args.root, args.target).run()
+    return ContractChecker(args.root, args.target, args.base_branch).run()
 
 
 if __name__ == "__main__":

@@ -13,6 +13,7 @@ cache-mode: none
 
 env:
   KONFLUX_TARGET: ${{ github.repository_owner == 'red-hat-data-services' && 'red-hat-data-services' || 'opendatahub' }}
+  KONFLUX_BASE_BRANCH: ${{ github.base_ref }}
 
 defaults:
   run:
@@ -173,7 +174,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          KONFLUX_CHECK_NAME: Red Hat Konflux / mlflow-on-pull-request
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: bash scripts/validate-konflux-image.sh
 
   summary:
