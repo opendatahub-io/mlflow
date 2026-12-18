@@ -141,7 +141,9 @@ def fetch_source(
     fetched = None
     try:
         base = _fetch_remote(resolved, dest, scratch, limit)
-        root = _validated_root(base, resolved.subpath, limit)
+        # MLflow artifact downloads already return the directory selected by the URI.
+        subpath = None if resolved.source_type == SkillSourceType.MLFLOW else resolved.subpath
+        root = _validated_root(base, subpath, limit)
         fetched = FetchedContent(root=root, resolved=resolved, _tmpdir=tmpdir)
         yield fetched
     except BaseException:

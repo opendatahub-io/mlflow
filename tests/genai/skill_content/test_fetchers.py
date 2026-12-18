@@ -353,6 +353,35 @@ def test_fetch_mlflow_artifacts_rejects_oversized_tree_before_downloading(skill_
         download.assert_not_called()
 
 
+@pytest.mark.parametrize("uri", ["models:/example/1/pkg#old", "models:/example/1/pkg?old"])
+def test_invalid_artifact_source_rejected_before_listing(uri):
+    with (
+        mock.patch("mlflow.genai.skill_content.fetchers.artifacts.list_artifacts") as listed,
+        pytest.raises(MlflowException, match="artifact path"),
+        fetch_source(uri, subpath="wanted"),
+    ):
+        pass
+    listed.assert_not_called()
+
+
+@pytest.mark.parametrize("directory", ["docs#old", "docs?old", "docs%20old"])
+def test_artifact_listing_rejects_invalid_directory_before_descending(directory):
+    uri = "runs:/run/skill"
+    listing = [FileInfo(path=f"skill/{directory}", is_dir=True, file_size=None)]
+    with (
+        mock.patch(
+            "mlflow.genai.skill_content.fetchers.artifacts.list_artifacts",
+            side_effect=[listing, []],
+        ) as listed,
+        mock.patch("mlflow.genai.skill_content.fetchers.artifacts.download_artifacts") as download,
+        pytest.raises(MlflowException, match="artifact path"),
+        fetch_source(uri),
+    ):
+        pass
+    listed.assert_called_once_with(artifact_uri=uri)
+    download.assert_not_called()
+
+
 def test_fetch_mlflow_artifacts_rejects_too_many_entries():
     listing = [FileInfo(path=f"skill/{i}.txt", is_dir=False, file_size=1) for i in range(10_001)]
     with (

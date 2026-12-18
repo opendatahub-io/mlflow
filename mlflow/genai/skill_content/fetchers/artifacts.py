@@ -13,8 +13,26 @@ from mlflow.genai.skill_content.errors import (
     invalid_content,
     source_unavailable,
 )
-from mlflow.genai.skill_content.paths import normalize_subpath, tree_size
+from mlflow.genai.skill_content.paths import (
+    canonical_relative_path,
+    normalize_subpath,
+    resolve_contained,
+)
 from mlflow.protos.databricks_pb2 import TEMPORARILY_UNAVAILABLE, ErrorCode
+from mlflow.utils.uri import validate_path_is_safe
+
+
+def _artifact_child_uri(uri: str, path: str) -> str:
+    # URI parsers strip leading spaces at the start of a URI, but not in a child name.
+    child = f"parent/{path}"
+    try:
+        relative = canonical_relative_path(path)
+        validated = validate_path_is_safe(child)
+    except (MlflowException, ValueError):
+        raise invalid_content("Invalid MLflow artifact path.") from None
+    if relative != path or validated != child or "?" in path or "#" in path:
+        raise invalid_content("Invalid MLflow artifact path.")
+    return f"{uri.rstrip('/')}/{path}"
 
 
 def _declared_size(uri: str, *, max_bytes: int) -> int:
@@ -40,9 +58,8 @@ def _declared_size(uri: str, *, max_bytes: int) -> int:
                 )
             # Listed paths are relative to the parent of the listed directory; only the final
             # segment is needed to descend.
-            child = f"{current}/{posixpath.basename(info.path)}"
             if info.is_dir:
-                pending.append(child)
+                pending.append(_artifact_child_uri(current, posixpath.basename(info.path)))
                 continue
             total += info.file_size or 0
             if total > max_bytes:
@@ -78,21 +95,16 @@ def fetch_mlflow_artifacts(
 
     ``uri`` is any artifact URI ``mlflow.artifacts.download_artifacts`` accepts, such as
     ``mlflow-artifacts:/skills/code-review/<token>`` or ``runs:/<run_id>/skill``. When
-    ``subpath`` is given only that directory is downloaded, placed at ``dest/<subpath>`` so the
-    caller's containment check resolves it the same way as every other source. The size limit
-    is checked against the repository's listing before any file is transferred and against the
-    downloaded bytes afterwards. The returned path is the base under which ``subpath``
-    resolves.
+    ``subpath`` is given only that directory is downloaded. Return its actual location, since
+    repositories may preserve the full relative path or only its final component.
     """
+    # Query and fragment delimiters can silently change which directory the repository reads.
+    if "?" in uri or "#" in uri:
+        raise invalid_content("Invalid MLflow artifact path. The source cannot contain '?' or '#'.")
     prefix = normalize_subpath(subpath)
+    artifact_uri = _artifact_child_uri(uri, prefix) if prefix else uri
     dest.mkdir(parents=True, exist_ok=True)
-    if prefix is None:
-        artifact_uri = uri
-        dst = dest
-    else:
-        artifact_uri = f"{uri.rstrip('/')}/{prefix}"
-        dst = dest.joinpath(*prefix.split("/")[:-1])
-        dst.mkdir(parents=True, exist_ok=True)
+    dest = dest.resolve()
     try:
         listed = _declared_size(artifact_uri, max_bytes=max_bytes)
     except (MlflowException, OSError) as e:
@@ -103,15 +115,14 @@ def fetch_mlflow_artifacts(
             f"content size limit of {max_bytes} bytes."
         )
     try:
-        downloaded = Path(download_artifacts(artifact_uri=artifact_uri, dst_path=str(dst)))
+        downloaded = Path(download_artifacts(artifact_uri=artifact_uri, dst_path=str(dest)))
     except (MlflowException, OSError) as e:
         # requests.RequestException is an OSError, so HTTP failures land here as well.
         raise _unavailable(uri, e) from None
+    try:
+        relative = downloaded.relative_to(dest)
+    except ValueError:
+        raise invalid_content("MLflow artifact download is outside the destination.") from None
     if not downloaded.is_dir():
         raise invalid_content(f"MLflow artifact source '{uri}' must be a directory, not a file.")
-    if (size := tree_size(downloaded)) > max_bytes:
-        raise invalid_content(
-            f"MLflow artifact content is {size} bytes, which exceeds the skill content size "
-            f"limit of {max_bytes} bytes."
-        )
-    return dest if prefix is not None else downloaded
+    return resolve_contained(dest, relative.as_posix() if relative.parts else None, exact=True)
