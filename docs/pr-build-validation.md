@@ -1,11 +1,11 @@
 # PR build validation
 
 This workflow validates both the Konflux input contract and the image that the
-Konflux PR PipelineRun publishes for `.tekton/mlflow-pull-request.yaml`. The
-target profile is selected from `github.repository_owner` and, for RHDS, from the
-PR base branch. The ODH repository validates `quay.io/opendatahub/mlflow`; the
-RHDS fork validates the PipelineRun shape that is live on `main`, `rhoai-3.7`
-or the `rhoai-3.5`/`rhoai-3.6` maintenance branches.
+Konflux PR PipelineRun publishes for `.tekton/mlflow-pull-request.yaml`.
+It runs only in `opendatahub-io/mlflow`, including for PRs opened there from a
+fork, and validates `quay.io/opendatahub/mlflow`. If the workflow file is synced
+to `red-hat-data-services`, its jobs skip. Downstream CI support is a separate
+rollout.
 
 It is intentionally not a replacement for the upstream Python and JavaScript
 test suites. It checks the contract between the PipelineRun, the hermetic
@@ -52,10 +52,10 @@ The checker selects expected product values through `KONFLUX_TARGET` (or
   `quay.io/rhoai/pull-request-pipelines:mlflow-{{revision}}`, `additional-tags`,
   the `{{ target_branch }}` pipeline revision and the four-platform list.
 
-The workflow chooses the profile with `github.repository_owner` and
-`github.base_ref`. The published image repository, PR tag template and Konflux
-check name are then derived from that profile, rather than duplicated in the
-workflow.
+The workflow always uses `opendatahub`; the RHDS profiles are available for
+local testing and fixtures, not supported downstream CI. The published image
+repository, PR tag template and Konflux check name are derived from the profile,
+rather than duplicated in the workflow.
 
 All profiles use the same shared Dockerfile, prefetch and lockfile assertions;
 the image reference, architecture list and product values remain

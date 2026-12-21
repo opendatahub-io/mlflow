@@ -930,12 +930,12 @@ class ContractChecker:
             "scripts/validate-build.sh must mount the extracted image checks read-only",
         )
         self.require(
-            "github.repository_owner == 'red-hat-data-services'" in workflow,
-            "workflow must select the Konflux target profile from the repository owner",
+            "KONFLUX_TARGET: opendatahub" in workflow,
+            "workflow must use the ODH Konflux target profile",
         )
         self.require(
-            "KONFLUX_BASE_BRANCH" in workflow and "github.base_ref" in workflow,
-            "workflow must select the RHDS profile from the PR base branch",
+            "  check-skip:\n    if: github.repository == 'opendatahub-io/mlflow'\n" in workflow,
+            "skip evaluation must only run in opendatahub-io/mlflow",
         )
         self.require(
             "PR_NUMBER" in workflow and "github.event.pull_request.number" in workflow,
@@ -1021,7 +1021,11 @@ class ContractChecker:
             not re.search(r"(?m)^\s*permissions:\s*(?:write-all|write)\s*$", workflow),
             "workflow must not request scalar write permissions",
         )
-        self.require("if: always()" in workflow, "summary job must run with if: always()")
+        self.require(
+            "  summary:\n    if: always() && github.repository == 'opendatahub-io/mlflow'\n"
+            in workflow,
+            "summary must always run in opendatahub-io/mlflow and skip outside it",
+        )
         self.require(
             "needs.check-skip.outputs.should-skip" in workflow,
             "validation jobs must consume the single skip gate output",
