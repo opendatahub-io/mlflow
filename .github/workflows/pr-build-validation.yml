@@ -12,8 +12,7 @@ permissions: {}
 cache-mode: none
 
 env:
-  KONFLUX_TARGET: ${{ github.repository_owner == 'red-hat-data-services' && 'red-hat-data-services' || 'opendatahub' }}
-  KONFLUX_BASE_BRANCH: ${{ github.base_ref }}
+  KONFLUX_TARGET: opendatahub
 
 defaults:
   run:
@@ -21,6 +20,7 @@ defaults:
 
 jobs:
   check-skip:
+    if: github.repository == 'opendatahub-io/mlflow'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -178,7 +178,7 @@ jobs:
         run: bash scripts/validate-konflux-image.sh
 
   summary:
-    if: always()
+    if: always() && github.repository == 'opendatahub-io/mlflow'
     needs:
       [
         check-skip,
