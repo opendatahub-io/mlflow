@@ -5,8 +5,10 @@ import pytest
 
 import mlflow
 from mlflow.exceptions import MlflowException
+from mlflow.genai.skill_content.marker import SkillMarker, format_marker_suffix
 from mlflow.store.tracking.dbmodels.models import SqlSpanSkillLink
 from mlflow.store.tracking.utils.skill_links import extract_span_skill_links
+from mlflow.tracing.constant import SpanAttributeKey
 from mlflow.tracking._tracking_service.utils import _use_tracking_uri
 from mlflow.utils.validation import MAX_SKILL_VERSION
 from mlflow.utils.workspace_context import WorkspaceContext
@@ -20,6 +22,17 @@ def _attributes(**overrides):
     values = {"workspace": "shared", "name": "code-review", "version": 3}
     values.update(overrides)
     return {f"mlflow.skill.{key}": value for key, value in values.items()}
+
+
+def _marker_text(name="code-review", version=3, workspace="shared", organization="acme"):
+    marker = SkillMarker(
+        workspace=workspace,
+        organization=organization,
+        name=name,
+        version=version,
+        digest="0" * 64,
+    )
+    return format_marker_suffix(marker).decode("utf-8")
 
 
 def _links(store):
@@ -161,6 +174,69 @@ def test_log_spans_without_skill_declarations_does_not_write_links(store, caplog
     assert "skill" not in caplog.text.lower()
 
 
+def test_log_spans_materializes_markers_from_captured_input(store):
+    experiment_id = store.create_experiment("captured-input-skill-links")
+    review_marker = _marker_text()
+    lint_marker = _marker_text(name="lint", version=1)
+    output_only_marker = _marker_text(name="output-only", version=1)
+    unrelated_marker = _marker_text(name="unrelated-only", version=1)
+    invalid_marker = '<!-- mlflow-skill: {"schema_version":2} -->'
+    content = (
+        "Review using the included skills:\n"
+        f"{review_marker}More prompt text\n"
+        f"{lint_marker}{review_marker}{invalid_marker}"
+    )
+    span = create_test_span(
+        "tr-captured-input",
+        attributes={
+            **_attributes(organization="acme", role="usage"),
+            SpanAttributeKey.INPUTS: {
+                "messages": [{"role": "system", "content": content}],
+                "opaque-json": "[" * 1100 + "]" * 1100,
+            },
+            SpanAttributeKey.OUTPUTS: {"message": output_only_marker},
+            "custom.context": unrelated_marker,
+        },
+    )
+
+    with mock.patch(
+        "mlflow.MlflowClient", side_effect=RuntimeError("Registry unavailable")
+    ) as client:
+        assert store.log_spans(experiment_id, [span]) == [span]
+    client.assert_not_called()
+
+    assert _links(store).keys() == {
+        ("tr-captured-input", span.span_id, "shared", "acme", "code-review", 3, "activation"),
+        ("tr-captured-input", span.span_id, "shared", "acme", "lint", 1, "activation"),
+    }
+
+
+def test_log_spans_keeps_valid_markers_when_attributes_are_invalid(store, caplog):
+    experiment_id = store.create_experiment("mixed-skill-observations")
+    span = create_test_span(
+        "tr-mixed-observations",
+        attributes={
+            **_attributes(name="Code-Review"),
+            SpanAttributeKey.INPUTS: {"prompt": _marker_text()},
+        },
+    )
+
+    store.log_spans(experiment_id, [span])
+
+    assert _links(store).keys() == {
+        (
+            "tr-mixed-observations",
+            span.span_id,
+            "shared",
+            "acme",
+            "code-review",
+            3,
+            "activation",
+        )
+    }
+    assert "Ignoring invalid skill attributes" in caplog.text
+
+
 def test_log_spans_skill_links_are_idempotent_and_activation_wins(store):
     experiment_id = store.create_experiment("retry-skill-links")
     usage = create_test_span("tr-retry", attributes=_attributes(role="usage"))
@@ -201,6 +277,33 @@ def test_log_spans_skill_write_failure_is_isolated_and_retryable(store, caplog):
 
     store.log_spans(experiment_id, spans)
     assert {key[0] for key in _links(store)} == {"tr-good-link", "tr-failed-link"}
+
+
+def test_log_spans_marker_write_failure_is_isolated_and_retryable(store, caplog):
+    experiment_id = store.create_experiment("marker-write-failure")
+    span = create_test_span(
+        "tr-marker-write-failure",
+        attributes={SpanAttributeKey.INPUTS: {"prompt": _marker_text()}},
+    )
+    original_upsert = store.trace_store.upsert_span_skill_links
+
+    with mock.patch.object(
+        store.trace_store,
+        "upsert_span_skill_links",
+        side_effect=RuntimeError("Link storage unavailable"),
+    ):
+        assert store.log_spans(experiment_id, [span]) == [span]
+
+    assert store.get_trace_info(span.trace_id).trace_id == span.trace_id
+    assert _links(store) == {}
+    assert "Failed to persist skill links" in caplog.text
+
+    with mock.patch.object(
+        store.trace_store, "upsert_span_skill_links", wraps=original_upsert
+    ) as upsert:
+        assert store.log_spans(experiment_id, [span]) == [span]
+    upsert.assert_called_once()
+    assert len(_links(store)) == 1
 
 
 def test_log_spans_skill_extraction_failure_is_isolated(store, caplog):

@@ -100,3 +100,34 @@ span and skill version (workspace, organization, name, and version). If a span
 reports the same skill version as both `usage` and `activation`, `activation` wins.
 Reading or searching a trace returns its skill versions in the `mlflow.linkedSkills`
 tag, with their count in `mlflow.linkedSkillsTotal`.
+
+## Captured input markers
+
+If a runtime captures the marker as part of an input message, MLflow can create a
+skill link from that input when the trace is ingested. The marker must appear on
+its own line in captured input. MLflow does not scan outputs or unrelated
+attributes, fetch the skill file, or verify its digest during trace ingestion.
+
+For example, a plain OpenTelemetry runtime can include the marker in
+`gen_ai.input.messages`:
+
+```python
+import json
+from opentelemetry import trace
+
+tracer = trace.get_tracer(__name__)
+
+marker = (
+    '<!-- mlflow-skill: {"schema_version":1,"workspace":"shared",'
+    '"organization":"acme","name":"code-review","version":3,'
+    '"digest":"0000000000000000000000000000000000000000000000000000000000000000"} -->'
+)
+messages = [{"role": "system", "content": f"Use this skill:\n{marker}"}]
+
+with tracer.start_as_current_span("review") as span:
+    span.set_attribute("gen_ai.input.messages", json.dumps(messages))
+```
+
+The all-zero digest is illustrative; in use, the marker is appended to the
+pulled `SKILL.md` by MLflow. The server records its declared workspace,
+organization, name, and version without checking the digest.

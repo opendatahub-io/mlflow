@@ -64,6 +64,19 @@ def format_marker_suffix(marker: SkillMarker) -> bytes:
     return b"\n\n" + _LINE_PREFIX + payload.encode("utf-8") + _LINE_SUFFIX + b"\n"
 
 
+def find_skill_markers(text: str) -> list[SkillMarker]:
+    """Find well-formed skill markers on lines within captured text."""
+    markers = []
+    for line in text.splitlines():
+        try:
+            marker = _parse_marker_line(line.encode("utf-8"))
+        except UnicodeEncodeError:
+            continue
+        if marker is not None:
+            markers.append(marker)
+    return markers
+
+
 def check_skill_content(root: str | os.PathLike[str]) -> SkillMarker | None:
     """
     Gives the marker of the skill pulled into ``root`` path.
@@ -93,20 +106,26 @@ def _split_marker(data: bytes) -> tuple[bytes, SkillMarker | None]:
     Strips marker information appended by pull in ``SKILL.md``.
     """
     head, _, line = data.removesuffix(b"\n").rpartition(b"\n")
-    if not (
-        data.endswith(b"\n")
-        and head.endswith(b"\n")
-        and line.startswith(_LINE_PREFIX)
-        and line.endswith(_LINE_SUFFIX)
-    ):
+    if not (data.endswith(b"\n") and head.endswith(b"\n")):
         return data, None
+
+    marker = _parse_marker_line(line)
+    if marker is None:
+        return data, None
+    return head[:-1], marker
+
+
+def _parse_marker_line(line: bytes) -> SkillMarker | None:
+    if not (line.startswith(_LINE_PREFIX) and line.endswith(_LINE_SUFFIX)):
+        return None
+
     payload = line[len(_LINE_PREFIX) : -len(_LINE_SUFFIX)]
     if not _FLAT_JSON_OBJECT.fullmatch(payload):
-        return data, None
+        return None
     try:
         fields = json.loads(payload)
     except ValueError:
-        return data, None
+        return None
     match fields:
         case {
             "schema_version": int(schema_version),
@@ -124,8 +143,8 @@ def _split_marker(data: bytes) -> tuple[bytes, SkillMarker | None]:
                 digest=digest,
             )
             if _has_valid_fields(marker):
-                return head[:-1], marker
-    return data, None
+                return marker
+    return None
 
 
 def _has_valid_fields(marker: SkillMarker) -> bool:

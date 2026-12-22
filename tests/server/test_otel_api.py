@@ -23,6 +23,7 @@ from mlflow.environment_variables import (
     MLFLOW_OTLP_MAX_SPANS_PER_REQUEST,
 )
 from mlflow.exceptions import MlflowException
+from mlflow.genai.skill_content.marker import SkillMarker, format_marker_suffix
 from mlflow.protos.databricks_pb2 import INTERNAL_ERROR, INVALID_PARAMETER_VALUE
 from mlflow.server.fastapi_app import (
     add_fastapi_workspace_middleware,
@@ -45,7 +46,7 @@ from mlflow.utils.workspace_utils import DEFAULT_WORKSPACE_NAME, WORKSPACE_HEADE
 from tests.store.tracking.sqlalchemy_store.conftest import create_test_span
 
 
-def _build_otlp_payload(resource_attrs=None, span_attrs=None):
+def _build_otlp_payload(resource_attrs=None, span_attrs=None, span_events=None):
     request = ExportTraceServiceRequest()
     resource_span = request.resource_spans.add()
     if resource_attrs:
@@ -62,6 +63,13 @@ def _build_otlp_payload(resource_attrs=None, span_attrs=None):
             attr = span.attributes.add()
             attr.key = key
             _set_otel_proto_anyvalue(attr.value, value)
+    if span_events:
+        for event in span_events:
+            proto_event = span.events.add(name=event["name"])
+            for key, value in event["attributes"].items():
+                attr = proto_event.attributes.add()
+                attr.key = key
+                _set_otel_proto_anyvalue(attr.value, value)
     return request.SerializeToString()
 
 
@@ -1233,6 +1241,17 @@ def _skill_attributes(**overrides):
     return {f"mlflow.skill.{key}": value for key, value in values.items()}
 
 
+def _skill_marker_text(name="code-review", version=3):
+    marker = SkillMarker(
+        workspace="shared",
+        organization="acme",
+        name=name,
+        version=version,
+        digest="0" * 64,
+    )
+    return format_marker_suffix(marker).decode("utf-8")
+
+
 def _skill_links(store):
     with store.ManagedSessionMaker() as session:
         return {
@@ -1330,6 +1349,84 @@ def test_otlp_materializes_skill_links(skill_link_store, otlp_client, producer, 
     }
     assert len(skill_link_store.get_trace(trace_id).data.spans) == 1
     provider.shutdown()
+
+
+@pytest.mark.parametrize("encoding", ["protobuf", "json"])
+@pytest.mark.parametrize("input_source", ["attribute", "event"])
+def test_otlp_materializes_skill_links_from_captured_input(
+    skill_link_store, otlp_client, encoding, input_source
+):
+    experiment_id = skill_link_store.create_experiment("otlp-captured-input-skill-links")
+    review_marker = _skill_marker_text()
+    lint_marker = _skill_marker_text(name="lint", version=1)
+    output_only_marker = _skill_marker_text(name="output-only", version=1)
+    unrelated_marker = _skill_marker_text(name="unrelated-only", version=1)
+    unsupported_payload = json.dumps(
+        {
+            "schema_version": 2,
+            "workspace": "shared",
+            "organization": "acme",
+            "name": "unsupported",
+            "version": 1,
+            "digest": "0" * 64,
+        },
+        separators=(",", ":"),
+    )
+    unsupported_marker = f"<!-- mlflow-skill: {unsupported_payload} -->"
+    captured_input = (
+        "Review with these skills:\n"
+        f"{review_marker}Additional request text\n"
+        f"{lint_marker}{review_marker}"
+        "<!-- mlflow-skill: {invalid json} -->\n"
+        f"{unsupported_marker}"
+    )
+    span_attrs = {
+        "gen_ai.output.messages": json.dumps([
+            {"role": "assistant", "content": output_only_marker}
+        ]),
+        "unrelated.context": unrelated_marker,
+        **_skill_attributes(organization="acme", role="usage"),
+    }
+    span_events = None
+    if input_source == "attribute":
+        span_attrs["gen_ai.input.messages"] = json.dumps([
+            {"role": "system", "content": captured_input}
+        ])
+    else:
+        span_events = [{"name": "gen_ai.user.message", "attributes": {"content": captured_input}}]
+    request = ExportTraceServiceRequest.FromString(
+        _build_otlp_payload(span_attrs=span_attrs, span_events=span_events)
+    )
+    proto_span = request.resource_spans[0].scope_spans[0].spans[0]
+    trace_id = f"tr-{proto_span.trace_id.hex()}"
+    if encoding == "protobuf":
+        content = request.SerializeToString()
+    else:
+        payload = MessageToDict(request, use_integers_for_enums=True)
+        json_span = payload["resourceSpans"][0]["scopeSpans"][0]["spans"][0]
+        json_span["traceId"] = proto_span.trace_id.hex()
+        json_span["spanId"] = proto_span.span_id.hex()
+        content = json.dumps(payload)
+
+    for _ in range(2):
+        response = otlp_client.post(
+            OTLP_TRACES_PATH,
+            content=content,
+            headers={
+                "Content-Type": "application/x-protobuf"
+                if encoding == "protobuf"
+                else "application/json",
+                "X-MLflow-Experiment-Id": experiment_id,
+                WORKSPACE_HEADER_NAME: DEFAULT_WORKSPACE_NAME,
+            },
+        )
+        assert response.status_code == 200
+
+    assert _skill_links(skill_link_store).keys() == {
+        (trace_id, proto_span.span_id.hex(), "shared", "acme", "code-review", 3, "activation"),
+        (trace_id, proto_span.span_id.hex(), "shared", "acme", "lint", 1, "activation"),
+    }
+    assert len(skill_link_store.get_trace(trace_id).data.spans) == 1
 
 
 @pytest.mark.parametrize("fail_write", [False, True])
