@@ -7,6 +7,7 @@ import os
 import sys
 from typing import Any
 
+from konflux_contract import ODH_PUBLISHED_IMAGE_BASE
 from konflux_skip_gate import SAFE_SKIP_REASONS
 
 VALIDATION_JOBS = (
@@ -30,8 +31,16 @@ DEPENDENCIES = {
 }
 
 
-def evaluate(needs: dict[str, Any], should_skip: str, reason: str, event_name: str) -> list[str]:
+def evaluate(
+    needs: dict[str, Any], should_skip: str, reason: str, event_name: str, base_ref: str
+) -> list[str]:
     problems: list[str] = []
+    if event_name not in {"pull_request", "workflow_dispatch"}:
+        problems.append(f"unexpected workflow event {event_name!r}")
+    elif event_name == "pull_request" and not base_ref.strip():
+        problems.append("pull request base ref is unavailable")
+    published_image_expected = event_name == "pull_request" and base_ref == ODH_PUBLISHED_IMAGE_BASE
+
     gate_result = needs.get("check-skip", {}).get("result", "missing")
     if gate_result != "success":
         problems.append(f"check-skip did not succeed (result={gate_result})")
@@ -45,7 +54,7 @@ def evaluate(needs: dict[str, Any], should_skip: str, reason: str, event_name: s
 
     for job in VALIDATION_JOBS:
         result = needs.get(job, {}).get("result", "missing")
-        if should_skip == "true" or (job == "konflux-image" and event_name != "pull_request"):
+        if should_skip == "true" or (job == "konflux-image" and not published_image_expected):
             expected = "skipped"
         elif all(
             needs.get(dependency, {}).get("result") == "success" for dependency in DEPENDENCIES[job]
@@ -63,8 +72,9 @@ def main() -> int:
     should_skip = os.environ.get("SHOULD_SKIP", "")
     reason = os.environ.get("SKIP_REASON", "")
     event_name = os.environ.get("EVENT_NAME", "")
+    base_ref = os.environ.get("BASE_REF", "")
 
-    problems = evaluate(needs, should_skip, reason, event_name)
+    problems = evaluate(needs, should_skip, reason, event_name, base_ref)
 
     lines = [
         "### Konflux build validation summary",

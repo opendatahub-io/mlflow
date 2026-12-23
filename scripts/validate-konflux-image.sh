@@ -58,7 +58,8 @@ wait_for_konflux() {
             result=$(printf '%s' "$response" | jq -c \
                 --arg app "$check_app_prefix" --arg needle "$check_name_contains" '
                 [.[].check_runs[]
-                 | select((.app.slug | startswith($app)) and (.name | contains($needle)))]
+                 | select((.app.slug? | strings | startswith($app))
+                      and (.name? | strings | contains($needle)))]
                 | sort_by(.started_at)
                 | last // {}
             ')
@@ -116,7 +117,7 @@ timeout "$pull_timeout" docker pull --platform linux/amd64 "$digest_ref" >/dev/n
 revision=$(docker image inspect "$digest_ref" --format '{{ index .Config.Labels "git.commit" }}')
 [[ "$revision" == "$HEAD_SHA" ]] || fail "image source revision $revision does not match PR head $HEAD_SHA"
 
-KONFLUX_IMAGE_REF="$digest_ref" bash scripts/validate-build.sh image-existing
+KONFLUX_IMAGE_REF="$digest_ref" bash "$ROOT_DIR/scripts/validate-build.sh" image-existing
 
 {
     echo "### Konflux PR image"

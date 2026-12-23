@@ -340,10 +340,7 @@ runtime_smoke() (
     local kubeconfig="$workdir/kubeconfig"
     local container="mlflow-konflux-smoke-$$"
     local stub_pid=""
-    local stub_port server_port
-
-    stub_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("", 0)); print(s.getsockname()[1]); s.close()')
-    server_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("", 0)); print(s.getsockname()[1]); s.close()')
+    local stub_port server_binding server_port
 
     # shellcheck disable=SC2329  # invoked indirectly by the EXIT trap
     cleanup_runtime() {
@@ -358,15 +355,15 @@ runtime_smoke() (
     trap cleanup_runtime EXIT
 
     PYTHONUNBUFFERED=1 python3 "$ROOT_DIR/scripts/kubernetes_api_stub.py" \
-        --port "$stub_port" \
+        --port 0 \
         --kubeconfig "$kubeconfig" \
         --server-host host.docker.internal >"$stub_log" 2>&1 &
     stub_pid=$!
 
-    local stub_ready_line="READY stub listening on 0.0.0.0:${stub_port};"
     local ready=false
     for _ in $(seq 1 30); do
-        if grep -Fq "$stub_ready_line" "$stub_log" &&
+        stub_port=$(sed -n 's/^READY stub listening on 0\.0\.0\.0:\([0-9][0-9]*\);.*/\1/p' "$stub_log")
+        if [[ "$stub_port" =~ ^[1-9][0-9]*$ ]] &&
             curl --connect-timeout 1 --max-time 2 -fsS \
                 "http://127.0.0.1:${stub_port}/readyz" >/dev/null 2>&1; then
             ready=true
@@ -379,12 +376,19 @@ runtime_smoke() (
     docker run -d --platform linux/amd64 \
         --name "$container" \
         --add-host=host.docker.internal:host-gateway \
-        -p "127.0.0.1:${server_port}:5000" \
+        -p "127.0.0.1::5000" \
         -e MLFLOW_BACKEND_STORE_URI=sqlite:////tmp/mlflow.db \
         -e MLFLOW_DEFAULT_ARTIFACT_ROOT=/tmp/mlflow-artifacts \
         -e KUBECONFIG=/tmp/kubeconfig \
         -v "$kubeconfig:/tmp/kubeconfig:ro" \
         "$image" >/dev/null
+
+    if ! server_binding=$(docker port "$container" 5000/tcp) ||
+        [[ ! "$server_binding" =~ ^127\.0\.0\.1:[1-9][0-9]*$ ]]; then
+        dump_runtime "$container" "$stub_log"
+        fail "could not determine the MLflow server's loopback port: ${server_binding:-unknown}"
+    fi
+    server_port=${server_binding##*:}
 
     ready=false
     for _ in $(seq 1 90); do

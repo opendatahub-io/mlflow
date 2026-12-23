@@ -28,6 +28,7 @@ jobs:
     outputs:
       should-skip: ${{ steps.gate.outputs.should-skip }}
       reason: ${{ steps.gate.outputs.reason }}
+      publishes-image: ${{ steps.gate.outputs.publishes-image }}
     steps:
       - name: Checkout PR head
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -41,12 +42,20 @@ jobs:
         id: gate
         env:
           EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
           BASE_REPOSITORY: ${{ github.event.pull_request.base.repo.full_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           changed_files_args=()
+
+          # Actions string comparisons ignore case; the PipelineRun's CEL does not.
+          publishes_image=false
+          if [[ "$EVENT_NAME" == "pull_request" && "$BASE_REF" == "master" ]]; then
+            publishes_image=true
+          fi
+          echo "publishes-image=$publishes_image" >> "$GITHUB_OUTPUT"
 
           if [[ "$EVENT_NAME" == "pull_request" ]]; then
             [[ -n "$BASE_REPOSITORY" && -n "$BASE_SHA" && -n "$HEAD_SHA" ]] || {
@@ -154,7 +163,7 @@ jobs:
 
   konflux-image:
     needs: [check-skip, static-contract]
-    if: needs.check-skip.result == 'success' && needs.check-skip.outputs.should-skip == 'false' && github.event_name == 'pull_request'
+    if: needs.check-skip.result == 'success' && needs.check-skip.outputs.should-skip == 'false' && needs.check-skip.outputs.publishes-image == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
@@ -202,6 +211,7 @@ jobs:
       - name: Summarize and enforce job outcomes
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
+          BASE_REF: ${{ github.base_ref }}
           SHOULD_SKIP: ${{ needs.check-skip.outputs.should-skip }}
           SKIP_REASON: ${{ needs.check-skip.outputs.reason }}
           EVENT_NAME: ${{ github.event_name }}

@@ -128,7 +128,8 @@ def main() -> int:
 
     server = ThreadingHTTPServer((args.bind, args.port), Handler)
     server.daemon_threads = True
-    write_kubeconfig(args.kubeconfig, args.server_host, args.port)
+    port = server.server_address[1]
+    write_kubeconfig(args.kubeconfig, args.server_host, port)
 
     def stop_server(_signum: int, _frame: object) -> None:
         threading.Thread(target=server.shutdown, daemon=True).start()
@@ -136,9 +137,7 @@ def main() -> int:
     signal.signal(signal.SIGTERM, stop_server)
     signal.signal(signal.SIGINT, stop_server)
 
-    sys.stdout.write(
-        f"READY stub listening on {args.bind}:{args.port}; kubeconfig={args.kubeconfig}\n"
-    )
+    sys.stdout.write(f"READY stub listening on {args.bind}:{port}; kubeconfig={args.kubeconfig}\n")
     sys.stdout.flush()
     try:
         server.serve_forever(poll_interval=0.2)
