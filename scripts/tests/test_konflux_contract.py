@@ -53,6 +53,33 @@ class PipelineContractTest(unittest.TestCase):
         checker = ContractChecker(self.make_pipeline_fixture(text), "opendatahub")
         checker.check_pipeline()
         self.assertEqual(checker.failures, [])
+        self.assertFalse(any("on-cel-expression" in warning for warning in checker.warnings))
+
+    def test_odh_pipeline_trigger_drift_warns(self) -> None:
+        text = self.read_pipeline_fixture("opendatahub").replace('== "master"', '== "stable"')
+        checker = ContractChecker(self.make_pipeline_fixture(text), "opendatahub")
+        checker.check_pipeline()
+        self.assertEqual(checker.failures, [])
+        self.assertTrue(any("on-cel-expression" in warning for warning in checker.warnings))
+
+    def test_requirements_copied_to_directory_must_be_prefetched(self) -> None:
+        text = self.read_pipeline_fixture("opendatahub")
+        root = self.make_pipeline_fixture(text)
+        (root / "requirements/extra.txt").touch()
+        with (root / "Dockerfile.konflux").open("a", encoding="utf-8") as dockerfile:
+            dockerfile.write(
+                "\nCOPY requirements/extra.txt /tmp/\nRUN pip install -r /tmp/extra.txt\n"
+            )
+
+        checker = ContractChecker(root)
+        checker.check_pipeline()
+        self.assertEqual(
+            checker.failures,
+            [
+                "Dockerfile requirements file 'requirements/extra.txt' is not covered "
+                "by any pip prefetch"
+            ],
+        )
 
     def test_fixed_build_revision_fails(self) -> None:
         text = self.read_pipeline_fixture("opendatahub")
@@ -175,6 +202,53 @@ class PipelineContractTest(unittest.TestCase):
     def test_target_profiles_expose_the_konflux_check_app(self) -> None:
         self.assertEqual(TARGETS["opendatahub"]["check_app_prefix"], "red-hat-konflux")
         self.assertEqual(TARGETS["red-hat-data-services"]["check_app_prefix"], "konflux-internal")
+
+
+class WorkflowContractTest(unittest.TestCase):
+    def test_ui_stage_prebuild_is_required(self) -> None:
+        files = (
+            ".github/workflows/pr-build-validation.yml",
+            "scripts/validate-build.sh",
+            "scripts/validate-image.sh",
+            "scripts/konflux_image_checks.py",
+            "scripts/konflux_skip_gate.py",
+            "scripts/konflux_summary.py",
+            "scripts/validate-konflux-image.sh",
+        )
+        root = make_temp_dir(self)
+        for relative in files:
+            destination = root / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(REPOSITORY_ROOT / relative, destination)
+
+        script = root / "scripts/validate-build.sh"
+        original = script.read_text(encoding="utf-8")
+        for label, changed in (
+            ("wrong stage", original.replace("--target ui-builder", "--target python-builder")),
+            (
+                "no prebuild",
+                re.sub(
+                    r'^    log "::group::docker build UI stage linux/amd64"\n'
+                    r'.*?^    log "::endgroup::"\n',
+                    "",
+                    original,
+                    count=1,
+                    flags=re.MULTILINE | re.DOTALL,
+                ),
+            ),
+        ):
+            with self.subTest(label=label):
+                self.assertNotEqual(original, changed)
+                script.write_text(changed, encoding="utf-8")
+                checker = ContractChecker(root)
+                checker.check_workflow()
+                self.assertEqual(
+                    checker.failures,
+                    [
+                        "scripts/validate-build.sh must pre-build --target ui-builder "
+                        "before the final image"
+                    ],
+                )
 
 
 class YarnContractTest(unittest.TestCase):

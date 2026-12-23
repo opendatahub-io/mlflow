@@ -18,6 +18,7 @@ import sys
 from pathlib import Path
 
 EXPECTED_DOCKERFILE = "Dockerfile.konflux"
+ODH_PUBLISHED_IMAGE_BASE = "master"
 EXPECTED_PLATFORMS = (
     "linux-extra-fast/amd64",
     "linux-m2xlarge/arm64",
@@ -256,6 +257,9 @@ class ContractChecker:
         if not text:
             return
 
+        if self.target_name == DEFAULT_TARGET:
+            self.check_odh_pipeline_trigger(text)
+
         params = _spec_params(text)
         ref_params = _pipeline_ref_params(text)
 
@@ -317,6 +321,25 @@ class ContractChecker:
         self.check_build_platforms(params)
         self.check_prefetch(params)
         self.check_prefetch_resources(text)
+
+    def check_odh_pipeline_trigger(self, text: str) -> None:
+        # Recognize the checked-in plain/folded-line annotation, not arbitrary YAML or CEL.
+        metadata = _mapping_block(text, "metadata", 0)
+        annotations = _mapping_block(metadata, "annotations", 2)
+        trigger = re.search(
+            r"(?m)^    pipelinesascode\.tekton\.dev/on-cel-expression:[ \t]*"
+            r"(.*(?:\n {6,}\S[^\n]*)*)",
+            annotations,
+        )
+        if trigger is None or not re.fullmatch(
+            rf'event\s*==\s*"pull_request"\s*&&\s*target_branch\s*==\s*"{ODH_PUBLISHED_IMAGE_BASE}"',
+            trigger[1].strip(),
+        ):
+            self.warn(
+                "ODH PipelineRun on-cel-expression no longer matches the reviewed PR trigger; "
+                "verify it agrees with the konflux-image gate for base branch "
+                f"{ODH_PUBLISHED_IMAGE_BASE!r}"
+            )
 
     def check_build_platforms(self, text: str) -> None:
         platforms = _param_list(text, "build-platforms")
@@ -906,7 +929,7 @@ class ContractChecker:
             "workflow must invoke scripts/validate-build.sh image",
         )
         self.require(
-            "scripts/validate-build.sh image-existing" in konflux_image_script,
+            'bash "$ROOT_DIR/scripts/validate-build.sh" image-existing' in konflux_image_script,
             "the Konflux image validator must exercise scripts/validate-build.sh image-existing",
         )
         self.require(
@@ -985,11 +1008,12 @@ class ContractChecker:
                 block.append(lines[index])
             docker_builds.append("\n".join(block))
             index += 1
-        image_builds = [block for block in docker_builds if "--target" not in block]
+        target_flag = r"(?:^|\s)--target(?:=|\s+)"
         self.require(
-            len(image_builds) == 1 and len(docker_builds) <= 2,
-            "scripts/validate-build.sh must contain one final-image docker build "
-            f"(plus at most one --target pre-build), found {len(docker_builds)} builds",
+            len(docker_builds) == 2
+            and re.search(target_flag + r"ui-builder(?=\s|$)", docker_builds[0]) is not None
+            and re.search(target_flag, docker_builds[1]) is None,
+            "scripts/validate-build.sh must pre-build --target ui-builder before the final image",
         )
         for build in docker_builds:
             self.require(
@@ -1035,12 +1059,43 @@ class ContractChecker:
             "check-skip must declare the should-skip output",
         )
         validation_guard = (
-            "if: needs.check-skip.result == 'success' && "
+            "needs.check-skip.result == 'success' && "
             "needs.check-skip.outputs.should-skip == 'false'"
         )
+        jobs = _mapping_block(workflow, "jobs", 0)
+        for job in (
+            "static-contract",
+            "python-hermetic-preflight",
+            "yarn-hermetic-preflight",
+            "image-validation",
+            "konflux-image",
+        ):
+            guard = validation_guard
+            if job == "konflux-image":
+                guard += " && needs.check-skip.outputs.publishes-image == 'true'"
+            self.require(
+                _mapping_scalar(_mapping_block(jobs, job, 2), "if", 4) == guard,
+                f"{job} must require a successful explicit false skip decision"
+                + (" and an eligible image base branch" if job == "konflux-image" else ""),
+            )
         self.require(
-            workflow.count(validation_guard) == 5,
-            "all five validation jobs must require a successful explicit false skip decision",
+            not re.search(r"(?m)^ {4}branches(?:-ignore)?:", workflow),
+            "workflow-level branch filters would suppress non-master validation",
+        )
+        base_ref_env = "BASE_REF: ${{ github.base_ref }}"
+        skip_job = _mapping_block(jobs, "check-skip", 2)
+        publish_guard = (
+            f'[[ "$EVENT_NAME" == "pull_request" && "$BASE_REF" == "{ODH_PUBLISHED_IMAGE_BASE}" ]]'
+        )
+        self.require(
+            base_ref_env in skip_job
+            and "publishes-image: ${{ steps.gate.outputs.publishes-image }}" in skip_job
+            and publish_guard in skip_job,
+            "check-skip must expose published-image eligibility for the reviewed PR base branch",
+        )
+        self.require(
+            base_ref_env in _mapping_block(jobs, "summary", 2),
+            "summary must receive the pull request base ref",
         )
 
 
@@ -1054,12 +1109,15 @@ def _dockerfile_requirements_paths(text: str) -> set[str]:
     for line in text.splitlines():
         match = re.match(r"^\s*COPY\s+(\S+)\s+(\S+)\s*$", line)
         if match and match.group(1).startswith("requirements/"):
-            copied[match.group(2)] = match.group(1)
+            source, destination = match.groups()
+            if destination.endswith("/"):
+                destination = posixpath.join(destination, posixpath.basename(source))
+            copied[posixpath.normpath(destination)] = source
 
     paths: set[str] = set()
     for match in re.finditer(r"(?:^|\s)-r\s+(\S+)", text):
         operand = match.group(1)
-        source = copied.get(operand, operand)
+        source = copied.get(posixpath.normpath(operand), operand)
         if source.startswith("requirements/"):
             paths.add(posixpath.normpath(source))
     return paths

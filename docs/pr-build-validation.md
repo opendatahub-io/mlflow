@@ -18,9 +18,9 @@ prefetch inputs, the package-manager locks and the final image.
 | `check-skip` | `python3 scripts/konflux_skip_gate.py` | One fail-closed skip decision for the whole workflow; titles, labels and unknown changed paths cannot skip validation |
 | `static-contract` | unit tests plus `bash scripts/validate-build.sh static` | Tekton inputs, target-specific product values, Dockerfile stages/CMD, RPM lock coverage, checked-in Yarn inputs and workflow hardening still agree |
 | `python-hermetic-preflight` | `bash scripts/validate-build.sh python-hermetic` | Each pinned Python requirements file can be installed after a warm cache is populated and the venv is deleted; source wheels build offline |
-| `yarn-hermetic-preflight` | `bash scripts/validate-build.sh yarn-hermetic` | The checked-in Yarn 4 release, lockfile and vendored inputs install with immutable/offline/global-cache settings |
+| `yarn-hermetic-preflight` | `bash scripts/validate-build.sh yarn-hermetic` | The checked-in Yarn 4 release, lockfile and vendored inputs install with immutable/offline/global-cache settings; `--mode=skip-build` means install scripts are not exercised by this preflight |
 | `image-validation` | `bash scripts/validate-build.sh image` | The real `Dockerfile.konflux` image builds for `linux/amd64`, contains the expected distributions/UI/entry points/policy/non-root user and serves `/health`, `/version` and the UI |
-| `konflux-image` | `scripts/validate-konflux-image.sh` | The published Konflux image is pulled by digest, its `git.commit` label matches the PR head, and the same contract/runtime checks run against that digest |
+| `konflux-image` | `scripts/validate-konflux-image.sh` | For build-relevant PRs to `master`, the published Konflux image is pulled by digest, its `git.commit` label matches the PR head, and the same contract/runtime checks run against that digest |
 | `summary` | `python3 scripts/konflux_summary.py` | Fails if a validation job unexpectedly skips, fails or is cancelled, or if a skip uses an unreviewed reason |
 
 ## Contract checked by `static-contract`
@@ -41,7 +41,9 @@ The checker selects expected product values through `KONFLUX_TARGET` (or
 
 - `opendatahub` uses the `quay.io/opendatahub/mlflow:odh-pr` image, the ODH
   central pipeline repository and `open-data-hub-tenant`. It builds four
-  architectures and publishes the `odh-pr-{{revision}}` tag.
+  architectures and publishes the `odh-pr-{{revision}}` tag. The static checker
+  warns if the PipelineRun's `on-cel-expression` no longer matches the reviewed
+  PR trigger.
 - `red-hat-data-services` on `main`, `stable` and `rhoai-3.8+` uses
   `quay.io/rhoai/odh-mlflow-rhel9:on-pr-{{pull_request_number}}`, the RHDS
   central repository, `additional-labels`, the CEL pipeline revision and the
@@ -97,8 +99,6 @@ multi-arch proof. Actual multi-arch assembly remains owned by
 
 ```bash
 bash scripts/validate-build.sh static
-KONFLUX_TARGET=red-hat-data-services KONFLUX_BASE_BRANCH=main \
-  bash scripts/validate-build.sh static
 bash scripts/validate-build.sh python-hermetic
 bash scripts/validate-build.sh yarn-hermetic
 bash scripts/validate-build.sh image
@@ -107,6 +107,15 @@ DIGEST="sha256:REPLACE_WITH_MANIFEST_DIGEST"
 IMAGE="quay.io/opendatahub/mlflow@${DIGEST}"
 docker pull "$IMAGE"
 KONFLUX_IMAGE_REF="$IMAGE" bash scripts/validate-build.sh image-existing
+```
+
+For local RHDS profile testing, run the alternative command below from the
+matching downstream checkout and branch. `KONFLUX_TARGET` changes the expected
+contract; it does not replace the checked-out PipelineRun or other build inputs.
+
+```bash
+KONFLUX_TARGET=red-hat-data-services KONFLUX_BASE_BRANCH=main \
+  bash scripts/validate-build.sh static
 ```
 
 Requirements:
@@ -139,19 +148,29 @@ The workflow runs on `workflow_dispatch` and on pull request `opened`,
   ignore file such as `Dockerfile.dockerignore` and
   `Dockerfile.konflux.dockerignore`, `.tekton/`, build scripts and all other
   unclassified files.
+- The advisory skip policy still exempts root `README.md`, even though the wheel
+  uses it for metadata; a deletion, rename or invalid content may therefore be
+  caught by the actual Konflux build on `master`, not by this gate.
 - PR titles and labels are not skip inputs.
 - `workflow_dispatch` never skips.
 - PR-controlled text is passed through `env:`, never interpolated into a
   `run:` script.
 - Changed files come from a NUL-delimited, no-renames `git diff` against the PR
-  merge base, so quoted Unicode paths and renames cannot hide a build input.
+  merge base, preserving Unicode paths and classifying both sides of a rename.
 - The summary accepts a successful skip only for the reviewed reasons
   `documentation-only` and `no-changed-files`.
 
-Workflow-level `paths:` filters are not used, so the `summary` job
+Workflow-level `paths:` and branch filters are not used, so the `summary` job
 always runs and distinguishes an intentional skip from a job that never ran.
 
 ## Published-image validation
+
+Only `konflux-image` is limited to PRs targeting `master`. The other validation
+jobs still run for build-relevant PRs to any branch and on manual dispatch.
+`check-skip` computes published-image eligibility with a case-sensitive base-ref
+comparison because GitHub Actions expressions compare strings case-insensitively.
+`summary` independently checks the PR base ref and requires the published-image
+job to be skipped on other bases and on manual dispatch.
 
 `image-validation` builds locally for fast feedback, but it is not evidence for
 the artifact a consumer receives. The `konflux-image` job waits for the Konflux
@@ -193,10 +212,16 @@ reuses the published image and resolves the digest immediately.
 - The real Hermeto transport. The Python/Yarn jobs prove the dependency closure
   from isolated caches, while `image-validation` proves the Dockerfile build and
   `konflux-image` proves the published PR artifact.
+- The skip gate and summary run from the PR head checkout. Their fail-closed
+  outcome policy assumes the evaluator code is trusted; it is not an independent
+  control over changes to those scripts. Review changes to the validation
+  harness itself before relying on the check.
 
 ## Required-check rollout
 
-`summary` is advisory until all of the following have been completed:
+The intended end state is to require `summary`, not the branch-conditional
+`konflux-image` job. For this rollout, `summary` remains advisory until all of
+the following have been completed:
 
 1. The digest-backed `konflux-image` job passes against the candidate PR image.
 2. The paired operator change is validated with the intended MLflow image digest,
@@ -246,3 +271,8 @@ These are the concrete gaps found while applying the simulator:
 5. A Kubernetes-auth server smoke needs a fake API that answers the namespace
    list and the optional CRD lookup; the default CMD cannot start against an
    entirely empty environment.
+6. Add a sync check for workflow job dependencies and summary expectations to
+   the simulator template, so adding a validation job without updating summary
+   cannot leave the new job outside the required check.
+7. Design trusted-base execution for the skip gate and summary before treating
+   their outcome as independent of PR changes to the validation harness.
