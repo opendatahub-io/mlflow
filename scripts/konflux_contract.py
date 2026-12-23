@@ -328,7 +328,7 @@ class ContractChecker:
         annotations = _mapping_block(metadata, "annotations", 2)
         trigger = re.search(
             r"(?m)^    pipelinesascode\.tekton\.dev/on-cel-expression:[ \t]*"
-            r"(.*(?:\n {6,}\S[^\n]*)*)",
+            r"([^\n]*(?:\n(?:[ \t]*(?=\n)| {5,}[^\n]*))*)",
             annotations,
         )
         if trigger is None or not re.fullmatch(

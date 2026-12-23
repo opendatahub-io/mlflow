@@ -56,11 +56,14 @@ class PipelineContractTest(unittest.TestCase):
         self.assertFalse(any("on-cel-expression" in warning for warning in checker.warnings))
 
     def test_odh_pipeline_trigger_drift_warns(self) -> None:
-        text = self.read_pipeline_fixture("opendatahub").replace('== "master"', '== "stable"')
-        checker = ContractChecker(self.make_pipeline_fixture(text), "opendatahub")
-        checker.check_pipeline()
-        self.assertEqual(checker.failures, [])
-        self.assertTrue(any("on-cel-expression" in warning for warning in checker.warnings))
+        text = self.read_pipeline_fixture("opendatahub")
+        for replacement in ('== "stable"', '== "master"\n\n      && false'):
+            with self.subTest(replacement=replacement):
+                changed = text.replace('== "master"', replacement)
+                checker = ContractChecker(self.make_pipeline_fixture(changed), "opendatahub")
+                checker.check_pipeline()
+                self.assertEqual(checker.failures, [])
+                self.assertTrue(any("on-cel-expression" in warning for warning in checker.warnings))
 
     def test_requirements_copied_to_directory_must_be_prefetched(self) -> None:
         text = self.read_pipeline_fixture("opendatahub")
