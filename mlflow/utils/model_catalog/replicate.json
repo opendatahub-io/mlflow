@@ -1638,6 +1638,17 @@
       },
       "last_updated_at": "2026-11-12"
     },
+    "ideogram-ai/ideogram-v4-turbo": {
+      "mode": "image_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-31"
+    },
     "ideogram-ai/layerize": {
       "mode": "image_generation",
       "capabilities": {
@@ -1692,6 +1703,17 @@
         "response_schema": false
       },
       "last_updated_at": "2026-11-12"
+    },
+    "kwaivgi/kling-v4.5-preview": {
+      "mode": "video_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-17"
     },
     "lightricks/audio-to-video": {
       "mode": "video_generation",
@@ -2603,6 +2625,17 @@
       },
       "last_updated_at": "2026-11-12"
     },
+    "pixverse/pixverse-v7": {
+      "mode": "video_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-16"
+    },
     "prunaai/flux-fast": {
       "mode": "image_generation",
       "capabilities": {
@@ -3113,6 +3146,17 @@
       },
       "last_updated_at": "2026-11-12"
     },
+    "recraft-ai/recraft-v4-styles": {
+      "mode": "image_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-31"
+    },
     "recraft-ai/recraft-v4-styles-pro": {
       "mode": "image_generation",
       "capabilities": {
@@ -3134,6 +3178,17 @@
         "response_schema": false
       },
       "last_updated_at": "2026-11-12"
+    },
+    "recraft-ai/recraft-v4-styles-svg": {
+      "mode": "image_generation",
+      "capabilities": {
+        "function_calling": false,
+        "vision": false,
+        "reasoning": false,
+        "prompt_caching": false,
+        "response_schema": false
+      },
+      "last_updated_at": "2026-12-31"
     },
     "recraft-ai/recraft-v4-svg": {
       "mode": "image_generation",
